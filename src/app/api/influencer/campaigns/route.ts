@@ -8,7 +8,8 @@ export async function GET(req: NextRequest) {
   let campaignQuery = supabaseAdmin
     .from('inf_campaigns')
     .select('*, inf_participants(*)')
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .order('created_at', { ascending: true, referencedTable: 'inf_participants' });
 
   if (status && status !== 'all') {
     campaignQuery = campaignQuery.eq('status', status);

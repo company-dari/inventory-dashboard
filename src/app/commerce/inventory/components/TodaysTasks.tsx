@@ -192,7 +192,7 @@ function SummaryCards({ optionRows, inboundRequests }: {
   const cards: SummaryCard[] = [
     { label: '긴급 조치', desc: '재고 0 또는 소진 0일', count: optionRows.filter(r => r.status === 'critical').length, color: SKU_STATUS_CONFIG.critical.color },
     { label: '주의 재고', desc: '30일 이하 소진 예상', count: optionRows.filter(r => r.status === 'warning').length, color: SKU_STATUS_CONFIG.warning.color },
-    { label: '이관 가능', desc: '3PL → RG 이관 가능', count: optionRows.filter(r => r.status === 'transfer_ok').length, color: SKU_STATUS_CONFIG.transfer_ok.color },
+    { label: '이관 가능', desc: '3PL → RG 이관 가능', count: optionRows.filter(r => r.transferable).length, color: SKU_STATUS_CONFIG.transfer_ok.color },
     { label: '진행 중', desc: '입고/이관 진행 중', count: activeInbound.length, color: '#8FAEE0' },
   ];
 

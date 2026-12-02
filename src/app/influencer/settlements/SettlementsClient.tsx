@@ -6,7 +6,7 @@ import { formatKRW } from '@/lib/helpers';
 import { CHANNEL_LABELS, TAX_TYPE_LABELS, type Channel, type TaxType, type ContentFormatEntry, formatContentFormats } from '@/lib/types/influencer';
 import { colors, typo, spacing, radii } from '@/lib/influencer/styles';
 import { Toast } from '@/lib/influencer/ui';
-import { formatSlackSettlement, formatSlackSettlements, formatSlackMonthly, calcTaxBreakdown, sumSettlements, getMonthlyAmounts } from '@/lib/influencer/metrics';
+import { calcTaxBreakdown, sumSettlements } from '@/lib/influencer/metrics';
 import { daysBetween, formatDDay, getDDayStyle } from '@/lib/dday';
 
 /* ── Types ──────────────────────────────────────────── */
@@ -46,7 +46,11 @@ interface SettlementRow {
   has_bank_account: boolean;
   has_business_reg: boolean;
   has_biz_reg_file: boolean;
+  has_bank_book_copy: boolean;
   has_identity_doc: boolean;
+  id_doc_path: string | null;
+  id_doc_original_name: string | null;
+  id_doc_uploaded_at: string | null;
   submitted_at: string | null;
   invoice_status: string | null;
 }
@@ -73,6 +77,18 @@ export default function SettlementsClient() {
   const [paidDate, setPaidDate] = useState(new Date().toISOString().slice(0, 10));
   const [paidMemo, setPaidMemo] = useState('');
   const mouseDownRef = useRef<EventTarget | null>(null);
+
+  /* doc modals & popover */
+  const [hoverDocId, setHoverDocId] = useState<string | null>(null);
+  const [uploadModal, setUploadModal] = useState<{ settlementId: string; participantName: string; mode: 'upload' | 'replace' } | null>(null);
+  const [previewModal, setPreviewModal] = useState<{ settlementId: string; participantName: string; url: string; filename: string } | null>(null);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadPreview, setUploadPreview] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [bulkDownloading, setBulkDownloading] = useState(false);
+  const directUploadRef = useRef<HTMLInputElement>(null);
+  const [directUploadTarget, setDirectUploadTarget] = useState<{ settlementId: string; mode: 'upload' | 'replace' } | null>(null);
+  const [excelDownloading, setExcelDownloading] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
@@ -232,44 +248,47 @@ export default function SettlementsClient() {
     fetchData();
   };
 
-  /* ── Export & Slack copy ────────────────────────────── */
+  /* ── Excel download ──────────────────────────────────── */
 
-  const handleSlackCopy = (rows: SettlementRow[]) => {
-    if (rows.length === 0) return;
-    const text = formatSlackSettlements(rows.map(r => ({
-      participant_name: r.participant_name,
-      tax_type: r.tax_type || 'business_income',
-      gross_amount: r.gross_amount,
-      net_amount: r.net_amount ?? r.gross_amount,
-      bank_name: r.bank_name,
-      bank_holder: r.bank_holder,
-    })));
-    navigator.clipboard.writeText(text).then(() => {
-      setToast(`${rows.length}건 Slack 형식 복사됨`);
-      setTimeout(() => setToast(''), 2000);
-    });
-  };
+  const handleExcelDownload = async (rows: SettlementRow[]) => {
+    const targetIds = selected.size > 0 ? Array.from(selected) : rows.map(r => r.id);
+    if (targetIds.length === 0) return;
 
-  const handleSlackCopySelected = () => {
-    const rows = currentRows.filter(r => selected.has(r.id));
-    handleSlackCopy(rows.length > 0 ? rows : currentRows);
-  };
+    setExcelDownloading(true);
+    try {
+      const res = await fetch('/api/influencer/settlements/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settlement_ids: targetIds }),
+      });
 
-  const handleSlackCopyMonthly = () => {
-    const now = new Date();
-    const monthStr = `${now.getFullYear()}년 ${now.getMonth() + 1}월`;
-    const amounts = getMonthlyAmounts(settlements.map(r => ({
-      gross_amount: r.gross_amount,
-      net_amount: r.net_amount ?? undefined,
-      income_tax_amount: r.income_tax_amount ?? undefined,
-      local_tax_amount: r.local_tax_amount ?? undefined,
-      payment_status: r.payment_status,
-    })));
-    const text = formatSlackMonthly(monthStr, amounts);
-    navigator.clipboard.writeText(text).then(() => {
-      setToast('월간 집계 Slack 형식 복사됨');
-      setTimeout(() => setToast(''), 2000);
-    });
+      if (!res.ok) {
+        const d = await res.json();
+        setErrorMsg(d.error || '다운로드 실패');
+        setTimeout(() => setErrorMsg(''), 4000);
+        return;
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const disp = res.headers.get('Content-Disposition');
+      const m = disp?.match(/filename\*=UTF-8''(.+)/);
+      a.download = m ? decodeURIComponent(m[1]) : '정산.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      setToast('주민등록번호가 포함된 파일입니다. 사용 후 삭제해 주세요.');
+      setTimeout(() => setToast(''), 5000);
+    } catch {
+      setErrorMsg('다운로드 중 오류 발생');
+      setTimeout(() => setErrorMsg(''), 4000);
+    } finally {
+      setExcelDownloading(false);
+    }
   };
 
   /* ── File download ─────────────────────────────────── */
@@ -279,6 +298,127 @@ export default function SettlementsClient() {
     const data = await res.json();
     if (data.url) window.open(data.url, '_blank');
     else { setToast('파일이 없습니다'); setTimeout(() => setToast(''), 2000); }
+  };
+
+  /* ── Doc handlers ──────────────────────────────────── */
+
+  const handleViewDoc = async (settlementId: string, participantName: string) => {
+    const res = await fetch(`/api/influencer/settlements/docs?settlement_id=${settlementId}&disposition=inline`);
+    const data = await res.json();
+    if (!data.url) { setToast('파일이 없습니다'); setTimeout(() => setToast(''), 2000); return; }
+    setPreviewModal({ settlementId, participantName, url: data.url, filename: data.filename });
+  };
+
+  const handleDownloadDoc = async (settlementId: string) => {
+    const res = await fetch(`/api/influencer/settlements/docs?settlement_id=${settlementId}&disposition=attachment`);
+    const data = await res.json();
+    if (!data.url) { setToast('파일이 없습니다'); setTimeout(() => setToast(''), 2000); return; }
+    const a = document.createElement('a');
+    a.href = data.url;
+    a.download = data.filename || '신분증';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  };
+
+  const handleUploadDoc = async () => {
+    if (!uploadModal || !uploadFile) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', uploadFile);
+      fd.append('settlement_id', uploadModal.settlementId);
+      const method = uploadModal.mode === 'replace' ? 'PUT' : 'POST';
+      const res = await fetch('/api/influencer/settlements/docs', { method, body: fd });
+      if (res.ok) {
+        setToast('신분증 등록 완료'); setTimeout(() => setToast(''), 2000);
+        setUploadModal(null); setUploadFile(null); setUploadPreview(null);
+        fetchData();
+      } else {
+        const d = await res.json();
+        setErrorMsg(d.error || '업로드 실패'); setTimeout(() => setErrorMsg(''), 4000);
+      }
+    } finally { setUploading(false); }
+  };
+
+  const handleDirectFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !directUploadTarget) return;
+    const ALLOWED = ['image/jpeg', 'image/png', 'application/pdf'];
+    if (!ALLOWED.includes(file.type)) {
+      setErrorMsg('JPG, PNG, PDF 파일만 가능합니다.'); setTimeout(() => setErrorMsg(''), 3000); return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setErrorMsg('10MB 이하만 가능합니다.'); setTimeout(() => setErrorMsg(''), 3000); return;
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('settlement_id', directUploadTarget.settlementId);
+    const method = directUploadTarget.mode === 'replace' ? 'PUT' : 'POST';
+    try {
+      const res = await fetch('/api/influencer/settlements/docs', { method, body: fd });
+      if (res.ok) {
+        setToast('신분증 등록 완료'); setTimeout(() => setToast(''), 2000);
+        fetchData();
+      } else {
+        const d = await res.json();
+        setErrorMsg(d.error || '업로드 실패'); setTimeout(() => setErrorMsg(''), 4000);
+      }
+    } catch {
+      setErrorMsg('업로드 중 오류 발생'); setTimeout(() => setErrorMsg(''), 4000);
+    }
+    setDirectUploadTarget(null);
+  };
+
+  const handleDeleteDoc = async (settlementId: string) => {
+    if (!confirm('신분증 파일을 삭제하시겠습니까?')) return;
+    const res = await fetch('/api/influencer/settlements/docs', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settlement_id: settlementId }),
+    });
+    if (res.ok) {
+      setToast('삭제 완료'); setTimeout(() => setToast(''), 2000);
+      setPreviewModal(null); setDetailRow(null); fetchData();
+    } else {
+      const d = await res.json();
+      setErrorMsg(d.error || '삭제 실패'); setTimeout(() => setErrorMsg(''), 4000);
+    }
+  };
+
+  const handleBulkDownloadDocs = async (rows: SettlementRow[]) => {
+    const targetIds = selected.size > 0 ? Array.from(selected) : rows.map(r => r.id);
+    if (targetIds.length === 0) return;
+    setBulkDownloading(true);
+    try {
+      const res = await fetch('/api/influencer/settlements/docs/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settlement_ids: targetIds }),
+      });
+      if (!res.ok) {
+        const d = await res.json();
+        setErrorMsg(d.error || '다운로드 실패'); setTimeout(() => setErrorMsg(''), 4000);
+        if (d.total !== undefined && d.skipped !== undefined) {
+          setToast(`${d.total}건 중 0건 다운로드 (미제출 ${d.skipped}건)`); setTimeout(() => setToast(''), 3000);
+        }
+        return;
+      }
+      const summary = res.headers.get('X-Download-Summary');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const disp = res.headers.get('Content-Disposition');
+      const m = disp?.match(/filename\*=UTF-8''(.+)/);
+      a.download = m ? decodeURIComponent(m[1]) : '정산증빙.zip';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      if (summary) {
+        const s = JSON.parse(summary);
+        setToast(s.skipped > 0 ? `${s.total}건 중 ${s.downloaded}건 다운로드 (미제출 ${s.skipped}건)` : `${s.downloaded}건 다운로드 완료`);
+        setTimeout(() => setToast(''), 3000);
+      }
+    } finally { setBulkDownloading(false); }
   };
 
   /* ── Invoice status ────────────────────────────────── */
@@ -445,7 +585,10 @@ export default function SettlementsClient() {
   const dotTS: React.CSSProperties = { fontSize: 12, fontWeight: 400, color: colors.textPrimary, whiteSpace: 'nowrap' };
   const DOTS = { green: '#86C9A8', blue: '#8FAEE0', teal: '#7FC4CE', orange: '#F0B86E', gray: '#CDD2D8' };
 
-  const EvidenceCell = ({ r }: { r: SettlementRow }) => {
+  const popoverActionS: React.CSSProperties = { fontSize: 12, color: colors.textSecondary, cursor: 'pointer', whiteSpace: 'nowrap' };
+  const popoverDotS: React.CSSProperties = { fontSize: 12, color: colors.textMuted, pointerEvents: 'none' };
+
+  const EvidenceCell = ({ r, isFirstRow }: { r: SettlementRow; isFirstRow?: boolean }) => {
     if (isInvoiceType(r.tax_type)) {
       const dc = r.invoice_status === 'verified' ? DOTS.green : r.invoice_status === 'received' ? DOTS.teal : DOTS.orange;
       const label = r.invoice_status ? INVOICE_STATUS_LABELS[r.invoice_status] ?? r.invoice_status : '대기';
@@ -453,9 +596,62 @@ export default function SettlementsClient() {
     }
     if (r.tax_type === 'business_income') {
       if (r.has_identity_doc) {
-        return <span style={dotWS}><span style={dotS(DOTS.green)} /><span style={dotTS}>제출됨</span></span>;
+        const showPop = hoverDocId === r.id;
+        return (
+          <div
+            style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}
+            onMouseEnter={() => setHoverDocId(r.id)}
+            onMouseLeave={() => setHoverDocId(null)}
+          >
+            <span style={dotWS}>
+              <span style={dotS(DOTS.green)} /><span style={dotTS}>제출 완료</span>
+            </span>
+            {showPop && (
+              <div style={{
+                position: 'absolute',
+                ...(isFirstRow
+                  ? { top: '100%', paddingTop: 6 }
+                  : { bottom: '100%', paddingBottom: 6 }),
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 2,
+              }}>
+                <div style={{
+                  background: colors.surface,
+                  border: '1px solid #CBD1D8',
+                  borderRadius: 8,
+                  padding: '6px 12px',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  whiteSpace: 'nowrap',
+                }}>
+                  <span style={popoverActionS} onClick={e => { e.stopPropagation(); setHoverDocId(null); handleViewDoc(r.id, r.participant_name); }}>보기</span>
+                  <span style={popoverDotS}>·</span>
+                  <span style={popoverActionS} onClick={e => { e.stopPropagation(); setHoverDocId(null); handleDownloadDoc(r.id); }}>받기</span>
+                  <span style={popoverDotS}>·</span>
+                  <span style={popoverActionS} onClick={e => { e.stopPropagation(); setHoverDocId(null); setDirectUploadTarget({ settlementId: r.id, mode: 'replace' }); directUploadRef.current?.click(); }}>교체</span>
+                </div>
+              </div>
+            )}
+          </div>
+        );
       }
-      return <span style={dotWS}><span style={dotS(DOTS.orange)} /><span style={dotTS}>미제출</span></span>;
+      return (
+        <button
+          style={{
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            border: '1px dashed #C9CED4', borderRadius: 999, padding: '5px 12px',
+            background: 'transparent', cursor: 'pointer', fontSize: 12, color: colors.textSecondary,
+            lineHeight: 1,
+          }}
+          onClick={e => { e.stopPropagation(); setDirectUploadTarget({ settlementId: r.id, mode: 'upload' }); directUploadRef.current?.click(); }}
+        >
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#F0B86E', flexShrink: 0 }} />
+          올리기
+        </button>
+      );
     }
     return <span style={{ fontSize: 11, color: colors.textMuted }}>-</span>;
   };
@@ -686,7 +882,7 @@ export default function SettlementsClient() {
           )}
 
           {/* Attachments */}
-          {(r.has_biz_reg_file || r.has_identity_doc) && (
+          {(r.has_biz_reg_file || r.has_bank_book_copy || r.has_identity_doc || r.tax_type === 'business_income') && (
             <div style={{ borderBottom: `1px solid ${colors.border}`, paddingBottom: 12, marginBottom: 12 }}>
               {r.has_biz_reg_file && (
                 <div style={detailRowStyle}>
@@ -694,21 +890,32 @@ export default function SettlementsClient() {
                   <button style={btnSmall} onClick={() => handleDownloadFile(r.participant_id, 'biz_reg')}>다운로드</button>
                 </div>
               )}
-              {r.has_identity_doc && (
+              {r.has_bank_book_copy && (
+                <div style={detailRowStyle}>
+                  <span style={detailLbl}>통장 사본</span>
+                  <button style={btnSmall} onClick={() => handleDownloadFile(r.participant_id, 'bank_book_copy')}>다운로드</button>
+                </div>
+              )}
+              {r.tax_type === 'business_income' && (
                 <div style={detailRowStyle}>
                   <span style={detailLbl}>신분증 사본</span>
-                  <button style={btnSmall} onClick={() => handleDownloadFile(r.participant_id, 'identity_doc')}>다운로드</button>
+                  {r.has_identity_doc ? (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button style={btnSmall} onClick={() => handleViewDoc(r.id, r.participant_name)}>미리보기</button>
+                      <button style={btnSmall} onClick={() => handleDownloadDoc(r.id)}>다운로드</button>
+                      <button style={btnSmall} onClick={() => { setDirectUploadTarget({ settlementId: r.id, mode: 'replace' }); directUploadRef.current?.click(); }}>교체</button>
+                      <button style={{ ...btnSmall, color: '#C08030' }} onClick={() => handleDeleteDoc(r.id)}>삭제</button>
+                    </div>
+                  ) : (
+                    <button style={btnSmall} onClick={() => { setDirectUploadTarget({ settlementId: r.id, mode: 'upload' }); directUploadRef.current?.click(); }}>등록하기</button>
+                  )}
                 </div>
               )}
             </div>
           )}
 
           {/* Actions */}
-          <div style={{ marginTop: 16, display: 'flex', gap: 8, justifyContent: 'space-between' }}>
-            <button
-              style={btnSmall}
-              onClick={() => handleSlackCopy([r])}
-            >Slack 복사</button>
+          <div style={{ marginTop: 16, display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <div style={{ display: 'flex', gap: 8 }}>
               {r.payment_status === 'waiting' && (
                 <>
@@ -825,7 +1032,6 @@ export default function SettlementsClient() {
     return (
       <>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12, justifyContent: 'flex-end' }}>
-          <button style={btnSmall} onClick={handleSlackCopySelected}>Slack 복사</button>
           <button style={btnPrimary} onClick={handleBatchConfirm} disabled={selected.size === 0}>
             선택 확인완료 ({selected.size})
           </button>
@@ -836,7 +1042,7 @@ export default function SettlementsClient() {
             <p style={{ fontSize: 12, color: colors.textMuted }}>인플루언서가 정산 정보를 제출하면 여기에 표시됩니다</p>
           </div>
         ) : (
-          <div style={{ ...cardBg, overflowX: 'auto' }}>
+          <div style={{ ...cardBg, overflow: 'visible' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
               <colgroup>
                 <col style={{ width: W9.check }} />
@@ -859,13 +1065,13 @@ export default function SettlementsClient() {
                   <th style={thCenter}>세금방식</th>
                   <th style={thCenter}>고료</th>
                   <th style={thCenter}>실지급액</th>
-                  <th style={thCenter}>증빙</th>
+                  <th style={thCenter}>신분증</th>
                   <th style={thCenter}>제출일</th>
                   <th style={thCenter}>처리</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map(r => (
+                {rows.map((r, i) => (
                   <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => setDetailRow(r)}>
                     <td style={tdCenter} onClick={e => e.stopPropagation()}>
                       <input type="checkbox" checked={selected.has(r.id)} onChange={() => toggleSelect(r.id)} />
@@ -875,7 +1081,7 @@ export default function SettlementsClient() {
                     <td style={{ ...tdCenter, fontVariantNumeric: undefined }}>{taxLabel(r.tax_type)}</td>
                     <td style={tdCenter}>{formatKRW(r.gross_amount)}</td>
                     <td style={{ ...tdCenter, fontWeight: 500 }}>{formatKRW(r.net_amount ?? r.gross_amount)}</td>
-                    <td style={tdCenter}><EvidenceCell r={r} /></td>
+                    <td style={{ ...tdCenter, overflow: 'visible' }}><EvidenceCell r={r} isFirstRow={i === 0} /></td>
                     <td style={tdCenter}>{fmtDate(r.submitted_at)}</td>
                     <td style={tdCenter} onClick={e => e.stopPropagation()}>
                       <button style={{ ...btnPrimary, height: 28, fontSize: 12, padding: '0 10px', whiteSpace: 'nowrap' }} onClick={() => handleConfirm(r.id)}>확인</button>
@@ -899,11 +1105,16 @@ export default function SettlementsClient() {
 
     return (
       <>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 12, justifyContent: 'flex-end' }}>
-          <button style={btnSmall} onClick={handleSlackCopySelected}>Slack 복사</button>
-          <button style={btnPrimary} onClick={handleBatchMarkPaid} disabled={selected.size === 0}>
-            선택 지급완료 ({selected.size})
-          </button>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12, justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button style={btnSmall} onClick={() => handleBulkDownloadDocs(rows)} disabled={bulkDownloading}>신분증 일괄 다운로드</button>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button style={btnSmall} onClick={() => handleExcelDownload(rows)} disabled={excelDownloading}>엑셀 다운로드</button>
+            <button style={btnPrimary} onClick={handleBatchMarkPaid} disabled={selected.size === 0}>
+              선택 지급완료 ({selected.size})
+            </button>
+          </div>
         </div>
         {rows.length === 0 ? (
           <div style={{ ...cardBg, textAlign: 'center', padding: '48px 24px' }}>
@@ -911,7 +1122,7 @@ export default function SettlementsClient() {
             <p style={{ fontSize: 12, color: colors.textMuted }}>확인 완료 후 지급 대기 건이 여기에 표시됩니다</p>
           </div>
         ) : (
-          <div style={{ ...cardBg, overflowX: 'auto' }}>
+          <div style={{ ...cardBg, overflow: 'visible' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
               <colgroup>
                 <col style={{ width: W9.check }} />
@@ -935,12 +1146,12 @@ export default function SettlementsClient() {
                   <th style={thCenter}>고료</th>
                   <th style={thCenter}>실지급액</th>
                   <th style={thCenter}>지급예정일</th>
-                  <th style={thCenter}>증빙</th>
+                  <th style={thCenter}>신분증</th>
                   <th style={thCenter}>처리</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map(r => {
+                {rows.map((r, i) => {
                   const missingDoc = r.tax_type === 'business_income' && !r.has_identity_doc;
                   return (
                     <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => setDetailRow(r)}>
@@ -953,7 +1164,7 @@ export default function SettlementsClient() {
                       <td style={tdCenter}>{formatKRW(r.gross_amount)}</td>
                       <td style={{ ...tdCenter, fontWeight: 500 }}>{formatKRW(r.net_amount ?? r.gross_amount)}</td>
                       <td style={tdCenter}><PayDateCell date={r.planned_payment_date} /></td>
-                      <td style={tdCenter}><EvidenceCell r={r} /></td>
+                      <td style={{ ...tdCenter, overflow: 'visible' }}><EvidenceCell r={r} isFirstRow={i === 0} /></td>
                       <td style={tdCenter} onClick={e => e.stopPropagation()}>
                         <button
                           style={{ ...btnPrimary, height: 28, fontSize: 12, padding: '0 10px', whiteSpace: 'nowrap', ...(missingDoc ? { opacity: 0.4, cursor: 'not-allowed' } : {}) }}
@@ -983,16 +1194,13 @@ export default function SettlementsClient() {
     const rows = completedRows;
     return (
       <>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 12, justifyContent: 'flex-end' }}>
-          <button style={btnSmall} onClick={() => handleSlackCopy(rows)}>Slack 복사</button>
-        </div>
         {rows.length === 0 ? (
           <div style={{ ...cardBg, textAlign: 'center', padding: '48px 24px' }}>
             <p style={{ fontSize: 14, color: colors.textSecondary, marginBottom: 4 }}>완료된 정산이 없습니다</p>
             <p style={{ fontSize: 12, color: colors.textMuted }}>지급 완료 처리된 정산이 여기에 표시됩니다</p>
           </div>
         ) : (
-          <div style={{ ...cardBg, overflowX: 'auto' }}>
+          <div style={{ ...cardBg, overflow: 'visible' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
               <colgroup>
                 <col style={{ width: W7.name }} />
@@ -1010,19 +1218,19 @@ export default function SettlementsClient() {
                   <th style={thCenter}>세금방식</th>
                   <th style={thCenter}>고료</th>
                   <th style={thCenter}>실지급액</th>
-                  <th style={thCenter}>증빙</th>
+                  <th style={thCenter}>신분증</th>
                   <th style={thCenter}>지급일</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map(r => (
+                {rows.map((r, i) => (
                   <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => setDetailRow(r)}>
                     <td style={tdStyle}><NameCell name={r.participant_name} handle={r.participant_handle} channel={r.channel} /></td>
                     <td style={tdEllipsis}>{r.campaign_name.replace(/\s*캠페인$/, '')}</td>
                     <td style={{ ...tdCenter, fontVariantNumeric: undefined }}>{taxLabel(r.tax_type)}</td>
                     <td style={tdCenter}>{formatKRW(r.gross_amount)}</td>
                     <td style={{ ...tdCenter, fontWeight: 500 }}>{formatKRW(r.net_amount ?? r.gross_amount)}</td>
-                    <td style={tdCenter}><EvidenceCell r={r} /></td>
+                    <td style={{ ...tdCenter, overflow: 'visible' }}><EvidenceCell r={r} isFirstRow={i === 0} /></td>
                     <td style={tdCenter}>{fmtDate(r.actual_paid_date || r.paid_date)}</td>
                   </tr>
                 ))}
@@ -1040,10 +1248,6 @@ export default function SettlementsClient() {
     const rows = settlements;
     return (
       <>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 12, justifyContent: 'flex-end' }}>
-          <button style={btnSmall} onClick={() => handleSlackCopy(rows)}>Slack 복사</button>
-          <button style={btnSmall} onClick={handleSlackCopyMonthly}>월간 집계 복사</button>
-        </div>
         {rows.length === 0 ? (
           <div style={{ ...cardBg, textAlign: 'center', padding: '48px 24px' }}>
             <p style={{ fontSize: 14, color: colors.textSecondary }}>정산 데이터가 없습니다</p>
@@ -1177,6 +1381,120 @@ export default function SettlementsClient() {
 
         {renderDetailPanel()}
         {renderActionModal()}
+
+        {/* Upload modal */}
+        {uploadModal && (
+          <div style={modalOverlay} onClick={e => { if (e.target === e.currentTarget) { setUploadModal(null); setUploadFile(null); setUploadPreview(null); } }}>
+            <div style={{ ...modalContent, width: 440 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                <h3 style={{ fontSize: 15, fontWeight: 600, margin: 0 }}>
+                  {uploadModal.mode === 'replace' ? '신분증 교체' : '신분증 등록'}
+                </h3>
+                <button style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: colors.textMuted, padding: '4px 8px' }} onClick={() => { setUploadModal(null); setUploadFile(null); setUploadPreview(null); }}>&#10005;</button>
+              </div>
+              <p style={{ fontSize: 13, color: colors.textSecondary, margin: '0 0 16px' }}>{uploadModal.participantName}</p>
+
+              <div
+                style={{
+                  border: `2px dashed ${colors.border}`, borderRadius: 8, padding: '24px 16px',
+                  textAlign: 'center', cursor: 'pointer', marginBottom: 12,
+                  background: uploadFile ? '#F0FDF4' : undefined,
+                }}
+                onClick={() => {
+                  const inp = document.createElement('input');
+                  inp.type = 'file';
+                  inp.accept = '.jpg,.jpeg,.png,.pdf';
+                  inp.onchange = (ev) => {
+                    const f = (ev.target as HTMLInputElement).files?.[0];
+                    if (!f) return;
+                    if (!['image/jpeg', 'image/png', 'application/pdf'].includes(f.type)) {
+                      setErrorMsg('JPG, PNG, PDF 파일만 업로드 가능합니다.'); setTimeout(() => setErrorMsg(''), 3000); return;
+                    }
+                    if (f.size > 10 * 1024 * 1024) {
+                      setErrorMsg('파일 크기는 10MB 이하만 가능합니다.'); setTimeout(() => setErrorMsg(''), 3000); return;
+                    }
+                    setUploadFile(f);
+                    if (f.type.startsWith('image/')) {
+                      setUploadPreview(URL.createObjectURL(f));
+                    } else {
+                      setUploadPreview(null);
+                    }
+                  };
+                  inp.click();
+                }}
+              >
+                {uploadFile ? (
+                  <span style={{ fontSize: 13, color: colors.textPrimary }}>{uploadFile.name}</span>
+                ) : (
+                  <>
+                    <p style={{ fontSize: 13, color: colors.textSecondary, margin: '0 0 4px' }}>클릭하여 파일 선택</p>
+                    <p style={{ fontSize: 11, color: colors.textMuted, margin: 0 }}>JPG, PNG, PDF / 10MB 이하</p>
+                  </>
+                )}
+              </div>
+
+              {uploadPreview && (
+                <div style={{ marginBottom: 12, textAlign: 'center' }}>
+                  <img src={uploadPreview} alt="미리보기" style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 6 }} />
+                </div>
+              )}
+
+              {uploadFile && !uploadPreview && uploadFile.type === 'application/pdf' && (
+                <div style={{ marginBottom: 12, textAlign: 'center', padding: 16, background: '#F9FAFB', borderRadius: 6 }}>
+                  <span style={{ fontSize: 24 }}>PDF</span>
+                  <p style={{ fontSize: 12, color: colors.textSecondary, margin: '4px 0 0' }}>{uploadFile.name}</p>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button style={btnSmall} onClick={() => { setUploadModal(null); setUploadFile(null); setUploadPreview(null); }}>취소</button>
+                <button style={btnPrimary} onClick={handleUploadDoc} disabled={!uploadFile || uploading}>
+                  {uploading ? '등록 중...' : '등록하기'}
+                </button>
+              </div>
+
+              <p style={{ fontSize: 11, color: colors.textMuted, marginTop: 12, textAlign: 'center' }}>
+                업로드가 끝나면 PC에 내려받은 원본 파일을 삭제해 주세요.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Preview modal */}
+        {previewModal && (
+          <div style={modalOverlay} onClick={e => { if (e.target === e.currentTarget) setPreviewModal(null); }}>
+            <div style={{ ...modalContent, width: 560 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                <h3 style={{ fontSize: 15, fontWeight: 600, margin: 0 }}>신분증 미리보기</h3>
+                <button style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: colors.textMuted, padding: '4px 8px' }} onClick={() => setPreviewModal(null)}>&#10005;</button>
+              </div>
+              <p style={{ fontSize: 13, color: colors.textSecondary, margin: '0 0 16px' }}>{previewModal.participantName}</p>
+
+              <div style={{ marginBottom: 16, textAlign: 'center', background: '#F9FAFB', borderRadius: 6, overflow: 'hidden' }}>
+                {previewModal.url.match(/\.pdf/i) ? (
+                  <iframe src={previewModal.url} style={{ width: '100%', height: 400, border: 'none' }} />
+                ) : (
+                  <img src={previewModal.url} alt="신분증" style={{ maxWidth: '100%', maxHeight: 400 }} />
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button style={btnSmall} onClick={() => handleDownloadDoc(previewModal.settlementId)}>다운로드</button>
+                <button style={btnSmall} onClick={() => { setPreviewModal(null); setUploadModal({ settlementId: previewModal.settlementId, participantName: previewModal.participantName, mode: 'replace' }); }}>교체</button>
+                <button style={{ ...btnSmall, color: '#C08030' }} onClick={() => { setPreviewModal(null); handleDeleteDoc(previewModal.settlementId); }}>삭제</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Hidden direct upload input (single file) */}
+        <input
+          ref={directUploadRef}
+          type="file"
+          accept=".jpg,.jpeg,.png,.pdf"
+          style={{ display: 'none' }}
+          onChange={handleDirectFileChange}
+        />
       </div>
     </AppShell>
   );

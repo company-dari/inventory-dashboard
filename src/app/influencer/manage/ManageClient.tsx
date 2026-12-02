@@ -100,6 +100,7 @@ interface Participant {
   bank_name: string | null;
   bank_holder: string | null;
   business_name: string | null;
+  created_at: string;
   _deliverables?: Record<string, { link_url?: string; memo?: string; received_at?: string; file_url?: string; original_filename?: string; mime_type?: string; file_size?: number; content_type?: string }>;
 }
 
@@ -121,6 +122,20 @@ interface Campaign {
 /* ── Component ─────────────────────────────────────────── */
 
 export default function ManageClient() {
+  const [createdAtSort, setCreatedAtSort] = useState<'asc' | 'desc'>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('manage_sort_dir');
+      if (saved === 'desc') return 'desc';
+    }
+    return 'asc';
+  });
+  const toggleCreatedAtSort = useCallback(() => {
+    setCreatedAtSort(prev => {
+      const next = prev === 'asc' ? 'desc' : 'asc';
+      localStorage.setItem('manage_sort_dir', next);
+      return next;
+    });
+  }, []);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -268,6 +283,20 @@ export default function ManageClient() {
   const manageToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Drag-and-drop file upload state
+
+  // Step cell popover (click to open, replaces hover actions)
+  const [stepPopoverId, setStepPopoverId] = useState<string | null>(null);
+  const stepPopoverRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!stepPopoverId) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setStepPopoverId(null); };
+    const onMouse = (e: MouseEvent) => {
+      if (stepPopoverRef.current && !stepPopoverRef.current.contains(e.target as Node)) setStepPopoverId(null);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onMouse);
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onMouse); };
+  }, [stepPopoverId]);
 
   // Fetch settings on mount
   useEffect(() => {
@@ -931,7 +960,7 @@ export default function ManageClient() {
 
   /* ── Derived data ──────────────────────────────────────── */
 
-  const displayName = useCallback((name: string) => name.replace(/\s*캠페인\s*$/, ''), []);
+  const displayName = useCallback((name: string) => name.replace(/\s*캠페인(?=\s*[\(（]|\s*$)/, '').trim(), []);
 
   const getNearestDeadline = useCallback((campaign: Campaign): { date: string; days: number } | null => {
     const skip = getSkipConfig(campaign);
@@ -1033,13 +1062,23 @@ export default function ManageClient() {
 
   // Step cell helpers
   const fmtDate = (iso: string) => { const d = new Date(iso); return `${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`; };
+  const fmtRegDate = (iso: string | null | undefined) => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    const now = new Date();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    if (d.getFullYear() === now.getFullYear()) return `${mm}/${dd}`;
+    const yy = String(d.getFullYear()).slice(2);
+    return `${yy}/${mm}/${dd}`;
+  };
   const stepDlvKey: Record<string, string> = { proposal: 'draft', roughCut: 'edit', upload: 'upload' };
   const stepCellLabels: Record<string, string> = { proposal: '기획안', roughCut: '가편집본', upload: '업로드' };
 
   /* ── Render ──────────────────────────────────────────── */
   return (
     <AppShell showFilter={false}>
-      <div>
+      <div style={{ background: '#F3F5F8', margin: '-20px -24px', padding: '20px 24px', minHeight: '100vh' }}>
         {errorMsg && (
           <div style={{ background: '#FEE2E2', color: '#DC2626', padding: '8px 16px', borderRadius: 8, marginBottom: 12, fontSize: 13 }}>{errorMsg}</div>
         )}
@@ -1051,7 +1090,7 @@ export default function ManageClient() {
         <div style={{ display: 'grid', gridTemplateColumns: '280px minmax(0, 1fr)', gap: 12, minHeight: 'calc(100vh - 120px)' }}>
 
           {/* ── Left panel ──────────────────────────── */}
-          <div style={{ borderRight: `1px solid ${colors.border}`, paddingRight: 12 }}>
+          <div style={{ background: '#FFFFFF', border: '1px solid #CBD1D8', borderRadius: 12, padding: '14px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
               <h1 style={{ fontSize: 20, fontWeight: 600 }}>캠페인 관리</h1>
               <button style={btnGhost} onClick={() => { setEditCampaignId(null); setCampaignForm({ name: '', month: '', collab_type: 'free_seeding', advertised_products: [], budget: 0, status: 'active', memo: '' }); setShowCampaignModal(true); }}>
@@ -1061,7 +1100,7 @@ export default function ManageClient() {
 
             {/* Search */}
             <input
-              style={{ ...inputStyle, height: 32, fontSize: 13, marginBottom: 8 }}
+              style={{ ...inputStyle, height: 32, fontSize: 12, fontWeight: 400, padding: '8px 10px', marginBottom: 8 }}
               placeholder="캠페인 검색"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
@@ -1074,9 +1113,9 @@ export default function ManageClient() {
                   key={s}
                   onClick={() => setSegment(s)}
                   style={{
-                    flex: 1, padding: '6px 0', border: 'none', borderRadius: 6, fontSize: 13, fontWeight: 500,
-                    background: segment === s ? colors.surface : 'transparent',
-                    color: segment === s ? colors.textPrimary : colors.textInfo,
+                    flex: 1, padding: '6px 0', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: segment === s ? 600 : 500,
+                    background: segment === s ? '#FFFFFF' : 'transparent',
+                    color: segment === s ? colors.textPrimary : '#7C848D',
                     cursor: 'pointer', fontFamily: 'var(--font)',
                     boxShadow: segment === s ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   }}
@@ -1093,7 +1132,7 @@ export default function ManageClient() {
                   key={t}
                   onClick={() => setTypeFilter(t)}
                   style={{
-                    padding: '3px 10px', borderRadius: 12, fontSize: 12, fontFamily: 'var(--font)',
+                    padding: '5px 10px', borderRadius: 12, fontSize: 12, fontWeight: typeFilter === t ? 600 : 400, fontFamily: 'var(--font)',
                     border: `1px solid ${typeFilter === t ? colors.textSecondary : colors.border}`,
                     background: typeFilter === t ? colors.textPrimary : 'transparent',
                     color: typeFilter === t ? '#fff' : colors.textSecondary, cursor: 'pointer',
@@ -1109,7 +1148,7 @@ export default function ManageClient() {
               <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
                 {completedYears.map(y => (
                   <button key={y} onClick={() => setCompletedYear(y)} style={{
-                    padding: '3px 10px', borderRadius: 12, fontSize: 12, fontFamily: 'var(--font)',
+                    padding: '5px 10px', borderRadius: 12, fontSize: 12, fontWeight: completedYear === y ? 600 : 400, fontFamily: 'var(--font)',
                     border: `1px solid ${completedYear === y ? colors.textSecondary : colors.border}`,
                     background: completedYear === y ? colors.textPrimary : 'transparent',
                     color: completedYear === y ? '#fff' : colors.textSecondary, cursor: 'pointer',
@@ -1121,35 +1160,39 @@ export default function ManageClient() {
             )}
 
             {/* Campaign list */}
-            <div style={{ maxHeight: 'calc(100vh - 280px)', overflowY: 'auto' }}>
-              {loading && <p style={{ padding: '20px 12px', fontSize: 13, color: colors.textMuted }}>로딩 중...</p>}
+            <div style={{ maxHeight: 'calc(100vh - 320px)', overflowY: 'auto' }}>
+              {loading && <p style={{ padding: '20px 0', fontSize: 13, color: '#7C848D' }}>로딩 중...</p>}
 
               {/* Active segment: flat list */}
               {segment === 'active' && activeList.map(c => {
                 const dl = getNearestDeadline(c);
-                const paid = isPaidCollab(c.collab_type);
+                const cpaid = isPaidCollab(c.collab_type);
+                const isSelected = selectedId === c.id;
                 return (
                   <div
                     key={c.id}
                     onClick={() => setSelectedId(c.id)}
                     style={{
-                      padding: '10px 12px', cursor: 'pointer', borderRadius: 8,
-                      background: selectedId === c.id ? colors.accentLight : 'transparent',
-                      borderBottom: `0.5px solid ${colors.borderLight}`,
+                      height: 56, display: 'flex', flexDirection: 'column', justifyContent: 'center',
+                      padding: '0 8px', cursor: 'pointer', borderRadius: 8,
+                      background: isSelected ? colors.accentLight : 'transparent',
+                      borderBottom: '1px solid #E3E7EB',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: paid ? '#8FAEE0' : '#CDD2D8', flexShrink: 0 }} />
-                      <span style={{ fontSize: 13.5, fontWeight: 500, color: colors.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: cpaid ? '#8FAEE0' : '#CDD2D8', flexShrink: 0, ...(cpaid ? {} : { border: '1px solid rgba(0,0,0,0.08)' }) }} />
+                      <span style={{ fontSize: 13, fontWeight: isSelected ? 600 : 500, color: colors.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {displayName(c.name)}
                       </span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, paddingLeft: 12 }}>
-                      <span style={{ fontSize: 12, color: colors.textMuted }}>{c.inf_participants.length}명</span>
-                      {dl && (
-                        <span style={{ fontSize: 12, fontWeight: dl.days <= 3 ? 600 : 400, color: dl.days <= 3 ? '#C08030' : colors.textInfo }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, paddingLeft: 14 }}>
+                      <span style={{ fontSize: 12, fontWeight: 400, color: '#7C848D' }}>{c.inf_participants.length}명</span>
+                      {dl ? (
+                        <span style={{ fontSize: 12, fontWeight: dl.days <= 0 ? 500 : 500, color: dl.days <= 0 ? '#C08030' : '#7C848D' }}>
                           {dl.days <= 0 ? '지연' : formatDDay(dl.days)}
                         </span>
+                      ) : (
+                        <span style={{ fontSize: 12, fontWeight: 500, color: '#7C848D' }}>미정</span>
                       )}
                     </div>
                   </div>
@@ -1159,27 +1202,29 @@ export default function ManageClient() {
               {/* Completed segment: month groups */}
               {segment === 'completed' && completedMonthGroups.map(([month, list]) => (
                 <div key={month}>
-                  <div style={{ fontSize: 12, fontWeight: 500, color: colors.textMuted, padding: '8px 12px 4px' }}>{month}</div>
+                  <div style={{ fontSize: 12, fontWeight: 500, color: '#7C848D', padding: '8px 0 4px' }}>{month}</div>
                   {list.map(c => {
-                    const paid = isPaidCollab(c.collab_type);
+                    const cpaid = isPaidCollab(c.collab_type);
+                    const isSelected = selectedId === c.id;
                     return (
                       <div
                         key={c.id}
                         onClick={() => setSelectedId(c.id)}
                         style={{
-                          padding: '10px 12px', cursor: 'pointer', borderRadius: 8,
-                          background: selectedId === c.id ? colors.accentLight : 'transparent',
-                          borderBottom: `0.5px solid ${colors.borderLight}`,
+                          height: 56, display: 'flex', flexDirection: 'column', justifyContent: 'center',
+                          padding: '0 8px', cursor: 'pointer', borderRadius: 8,
+                          background: isSelected ? colors.accentLight : 'transparent',
+                          borderBottom: '1px solid #E3E7EB',
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ width: 6, height: 6, borderRadius: '50%', background: paid ? '#8FAEE0' : '#CDD2D8', flexShrink: 0 }} />
-                          <span style={{ fontSize: 13.5, fontWeight: 500, color: colors.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: cpaid ? '#8FAEE0' : '#CDD2D8', flexShrink: 0, ...(cpaid ? {} : { border: '1px solid rgba(0,0,0,0.08)' }) }} />
+                          <span style={{ fontSize: 13, fontWeight: isSelected ? 600 : 500, color: colors.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {displayName(c.name)}
                           </span>
                         </div>
-                        <div style={{ paddingLeft: 12, marginTop: 4 }}>
-                          <span style={{ fontSize: 12, color: colors.textMuted }}>{c.inf_participants.length}명</span>
+                        <div style={{ paddingLeft: 14, marginTop: 4 }}>
+                          <span style={{ fontSize: 12, fontWeight: 400, color: '#7C848D' }}>{c.inf_participants.length}명</span>
                         </div>
                       </div>
                     );
@@ -1189,7 +1234,7 @@ export default function ManageClient() {
 
               {/* Empty state */}
               {!loading && leftList.length === 0 && (
-                <div style={{ padding: '40px 12px', textAlign: 'center' }}>
+                <div style={{ padding: '40px 0', textAlign: 'center' }}>
                   <p style={{ fontSize: 13, color: colors.textMuted }}>
                     {searchQuery ? '검색 결과가 없습니다' : segment === 'active' ? '진행 중인 캠페인이 없습니다' : '완료된 캠페인이 없습니다'}
                   </p>
@@ -1199,127 +1244,179 @@ export default function ManageClient() {
           </div>
 
           {/* ── Right panel ─────────────────────────── */}
-          <div style={{ paddingLeft: 4, minWidth: 0 }}>
+          <div style={{ background: '#FFFFFF', border: '1px solid #CBD1D8', borderRadius: 12, padding: '14px 16px', minWidth: 0, minHeight: 'calc(100vh - 160px)' }}>
             {selectedCampaign ? (() => {
               const sc = selectedCampaign;
               const paid = isPaidCollab(sc.collab_type);
               const skip = getSkipConfig(sc);
               const parts = sc.inf_participants ?? [];
 
-              // Budget amounts
               const budget = sc.budget || 0;
               const allocated = parts.reduce((s, p) => s + (Number(p.fee) || 0), 0);
-              const paidAmount = parts.filter(p => p.settlement_status === 'paid').reduce((s, p) => s + (Number(p.fee) || 0), 0);
+              const burnPct = budget > 0 ? Math.round(allocated / budget * 100) : 0;
 
-              // Build progress for each participant
               const progressMap = new Map<string, ParticipantProgress>();
               for (const p of parts) {
                 progressMap.set(p.id, getParticipantProgress(p as unknown as Record<string, unknown>, p._deliverables || {}, skip));
               }
 
-              // Sort: in-progress first, completed last
               const sorted = [...parts].sort((a, b) => {
+                if (createdAtSort) {
+                  const da = a.created_at ? new Date(a.created_at).getTime() : 0;
+                  const db = b.created_at ? new Date(b.created_at).getTime() : 0;
+                  const diff = createdAtSort === 'asc' ? da - db : db - da;
+                  if (diff !== 0) return diff;
+                }
                 const pa = progressMap.get(a.id)!;
                 const pb = progressMap.get(b.id)!;
                 return (pa.currentStage === 'complete' ? 1 : 0) - (pb.currentStage === 'complete' ? 1 : 0);
               });
 
-              // Step cell renderer
+              const completedCount = parts.filter(p => isParticipantCompletedSimple(p)).length;
+              const monthLabel = sc.month || '';
+              const typeLabel = paid ? '유가' : '무가';
+              const metaItems = [monthLabel, typeLabel, `참여자 ${parts.length}명`].filter(Boolean);
+              if (!paid && completedCount > 0) metaItems.push(`${completedCount}명 완료`);
+
+              const fmtNum = (n: number) => new Intl.NumberFormat('ko-KR').format(n);
+
+              // Consent cell
+              const renderConsentCell = (p: Participant) => {
+                const cs = p.consent_status;
+                const dc = cs === 'agreed' ? '#86C9A8' : cs === 'sent' ? '#8FAEE0' : cs === 'expired' ? '#F0B86E' : '#CDD2D8';
+                const isLightDot = cs === 'not_sent';
+                const label = cs === 'agreed' ? '동의 완료' : cs === 'sent' ? '발송 완료' : cs === 'expired' ? '만료' : '미발송';
+                const dateStr = cs === 'agreed' && p.consent_agreed_at ? fmtDate(p.consent_agreed_at) : null;
+                return (
+                  <div className="uc" style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: dc, flexShrink: 0, ...(isLightDot ? { border: '1px solid rgba(0,0,0,0.08)' } : {}) }} />
+                    <span style={{ fontSize: 13, fontWeight: 500, color: colors.textPrimary, whiteSpace: 'nowrap' }}>{dateStr || label}</span>
+                    <div className="ua" style={{ display: 'none', position: 'absolute', top: -2, right: 0, gap: 3, zIndex: 5 }}>
+                      {p.consent_token ? (
+                        <>
+                          <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: 'none', background: '#1A1D21', color: '#fff', cursor: 'pointer' }}
+                            onClick={(e) => { e.stopPropagation(); copyToClipboard(getLinkUrl(p.consent_token!, 'consent')); }}>복사</button>
+                          <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: '1px solid #CBD1D8', background: '#fff', cursor: 'pointer' }}
+                            onClick={(e) => { e.stopPropagation(); window.open(getLinkUrl(p.consent_token!, 'consent'), '_blank'); }}>열기</button>
+                        </>
+                      ) : cs !== 'agreed' ? (
+                        <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: 'none', background: '#1A1D21', color: '#fff', cursor: 'pointer' }}
+                          onClick={(e) => { e.stopPropagation(); handleUpdateParticipant(p.id, { generate_consent_token: true }); }}>발송</button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              };
+
+              // Step cell (paid table)
+              // Step cell — click opens popover (no hover actions)
+              const popoverItemStyle: React.CSSProperties = { display: 'block', width: '100%', padding: '6px 14px', border: 'none', background: 'none', fontSize: 12, fontWeight: 500, color: colors.textPrimary, textAlign: 'left', cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'var(--font)' };
               const renderStepCell = (p: Participant, stepKey: 'proposal' | 'roughCut' | 'upload', progress: ParticipantProgress, isSkipped: boolean) => {
-                if (isSkipped) {
-                  return <span style={{ fontSize: 12, color: colors.textMuted, opacity: 0.45 }}>해당 없음</span>;
-                }
+                if (isSkipped) return <span style={{ fontSize: 13, fontWeight: 400, color: '#C4CAD1' }}>—</span>;
                 const info = progress[stepKey];
                 const isCurrentStage = progress.currentStage === stepKey;
                 const dlvKey = stepDlvKey[stepKey];
                 const dlv = (p._deliverables || {})[dlvKey];
+                const cellId = `${p.id}_${stepKey}`;
+                const isOpen = stepPopoverId === cellId;
+
+                const openRegister = (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  const kst = new Date(Date.now() + 9 * 3600000);
+                  setEditStepModal({
+                    participantId: p.id, step: dlvKey, stepLabel: stepCellLabels[stepKey],
+                    link: '', receivedDate: kst.toISOString().slice(0, 10), memo: '', noLink: false,
+                    fileUrl: '', originalFilename: '', mimeType: '', fileSize: 0, contentType: '',
+                  });
+                  setEditStepError('');
+                  setStepPopoverId(null);
+                };
 
                 if (info.done) {
                   const dateStr = info.date ? fmtDate(info.date) : '';
                   const linkUrl = info.url;
                   return (
-                    <div className="uc" style={{ position: 'relative' }}>
-                      {linkUrl ? (
-                        <a href={linkUrl} target="_blank" rel="noopener noreferrer" style={dateLink}>{dateStr}</a>
-                      ) : (
-                        <span style={dotWrap}><span style={dot(DOT.green)} /><span style={dotTxt}>{dateStr}</span></span>
+                    <div style={{ position: 'relative', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                      onClick={(e) => { e.stopPropagation(); setStepPopoverId(isOpen ? null : cellId); }}>
+                      <span style={{ fontSize: 13, fontWeight: 500, color: colors.textPrimary, borderBottom: '1px solid #C9CED4', paddingBottom: 1 }}>{dateStr}</span>
+                      {isOpen && (
+                        <div ref={stepPopoverRef} style={{ position: 'absolute', top: 'calc(50% + 16px)', left: '50%', transform: 'translateX(-50%)', background: '#FFFFFF', border: '1px solid #CBD1D8', borderRadius: 8, padding: '4px 0', zIndex: 50, boxShadow: '0 2px 8px rgba(0,0,0,0.12)', minWidth: 100 }} onClick={e => e.stopPropagation()}>
+                          {linkUrl && (
+                            <button style={popoverItemStyle}
+                              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#F3F5F8'; }}
+                              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = ''; }}
+                              onClick={(e) => { e.stopPropagation(); window.open(linkUrl, '_blank'); setStepPopoverId(null); }}>열기</button>
+                          )}
+                          <button style={popoverItemStyle}
+                            onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#F3F5F8'; }}
+                            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = ''; }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const kst = new Date(Date.now() + 9 * 3600000);
+                              setEditStepModal({
+                                participantId: p.id, step: dlvKey, stepLabel: stepCellLabels[stepKey],
+                                link: (dlv?.link_url as string) || '', receivedDate: info.date?.slice(0, 10) || kst.toISOString().slice(0, 10),
+                                memo: (dlv?.memo as string) || '', noLink: false,
+                                fileUrl: (dlv?.file_url as string) || '', originalFilename: (dlv?.original_filename as string) || '',
+                                mimeType: (dlv?.mime_type as string) || '', fileSize: (dlv?.file_size as number) || 0,
+                                contentType: (dlv?.content_type as string) || '',
+                              });
+                              setEditStepError('');
+                              setStepPopoverId(null);
+                            }}>수정</button>
+                          <button style={{ ...popoverItemStyle, color: '#C0574A' }}
+                            onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#FBEEEC'; }}
+                            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = ''; }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setStepPopoverId(null);
+                              setUndoConfirmModal({ participantId: p.id, step: dlvKey, stepLabel: stepCellLabels[stepKey] });
+                              setUndoConfirmError('');
+                            }}>삭제</button>
+                        </div>
                       )}
-                      <div className="ua" style={{ display: 'none', position: 'absolute', top: -2, right: 0, gap: 3, zIndex: 5 }}>
-                        {linkUrl && (
-                          <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: '1px solid var(--border)', background: '#fff', cursor: 'pointer' }}
-                            onClick={(e) => { e.stopPropagation(); window.open(linkUrl, '_blank'); }}>열기</button>
-                        )}
-                        <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: '1px solid var(--border)', background: '#fff', cursor: 'pointer' }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const kst = new Date(Date.now() + 9 * 3600000);
-                            setEditStepModal({
-                              participantId: p.id, step: dlvKey, stepLabel: stepCellLabels[stepKey],
-                              link: (dlv?.link_url as string) || '', receivedDate: info.date?.slice(0, 10) || kst.toISOString().slice(0, 10),
-                              memo: (dlv?.memo as string) || '', noLink: false,
-                              fileUrl: (dlv?.file_url as string) || '', originalFilename: (dlv?.original_filename as string) || '',
-                              mimeType: (dlv?.mime_type as string) || '', fileSize: (dlv?.file_size as number) || 0,
-                              contentType: (dlv?.content_type as string) || '',
-                            });
-                            setEditStepError('');
-                          }}>수정</button>
-                        <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: 'none', background: '#B03F3B', color: '#fff', cursor: 'pointer' }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setUndoConfirmModal({ participantId: p.id, step: dlvKey, stepLabel: stepCellLabels[stepKey] });
-                            setUndoConfirmError('');
-                          }}>삭제</button>
-                      </div>
                     </div>
                   );
                 }
 
-                if (isCurrentStage) {
-                  return (
-                    <div className="uc" style={{ position: 'relative' }}>
-                      <span style={dotWrap}><span style={dot(DOT.gray)} /><span style={dotTxt}>대기</span></span>
-                      <div className="ua" style={{ display: 'none', position: 'absolute', top: -2, right: 0, gap: 3, zIndex: 5 }}>
-                        <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: 'none', background: '#1A1D21', color: '#fff', cursor: 'pointer' }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const kst = new Date(Date.now() + 9 * 3600000);
-                            setEditStepModal({
-                              participantId: p.id, step: dlvKey, stepLabel: stepCellLabels[stepKey],
-                              link: '', receivedDate: kst.toISOString().slice(0, 10), memo: '', noLink: false,
-                              fileUrl: '', originalFilename: '', mimeType: '', fileSize: 0, contentType: '',
-                            });
-                            setEditStepError('');
-                          }}>등록</button>
-                      </div>
-                    </div>
-                  );
-                }
-
-                return <span style={{ fontSize: 12, color: '#C4CAD1' }}>—</span>;
+                // Not done — click to register (대기 or —)
+                return (
+                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }} onClick={openRegister}>
+                    {isCurrentStage ? (
+                      <>
+                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#CDD2D8', flexShrink: 0, border: '1px solid rgba(0,0,0,0.08)' }} />
+                        <span style={{ fontSize: 13, fontWeight: 500, color: colors.textPrimary }}>대기</span>
+                      </>
+                    ) : (
+                      <span style={{ fontSize: 13, fontWeight: 400, color: '#C4CAD1' }}>—</span>
+                    )}
+                  </div>
+                );
               };
 
-              // Settlement cell renderer
+              // Settlement cell (paid only)
               const renderSettlementCell = (p: Participant, progress: ParticipantProgress) => {
-                if (!paid) {
-                  return <span style={{ fontSize: 12, color: colors.textMuted, opacity: 0.45 }}>해당 없음</span>;
-                }
                 const ss = p.settlement_status;
                 const sd = getSettlementDisplayStatus(ss, !!p.published_url);
+                if (sd.label === '—') return <span style={{ fontSize: 13, fontWeight: 400, color: '#C4CAD1' }}>—</span>;
+
                 const isSettlementCurrent = progress.currentStage === 'settlement';
                 const sDotMap: Record<string, string> = {
-                  paid: DOT.green, payment_waiting: DOT.blue, payment_requested: DOT.blue,
-                  docs_submitted: DOT.teal, docs_requested: DOT.orange, expired: DOT.orange,
+                  paid: '#86C9A8', payment_waiting: '#8FAEE0', payment_requested: '#8FAEE0',
+                  docs_submitted: '#7FC4CE', docs_requested: '#F0B86E', expired: '#F0B86E',
                 };
-                const dc = sDotMap[ss || ''] || DOT.gray;
+                const dotc = sDotMap[ss || ''] || '#CDD2D8';
+                const isLightDot = !sDotMap[ss || ''];
                 return (
-                  <div className="uc" style={{ position: 'relative' }}>
-                    <span style={dotWrap}><span style={dot(dc)} /><span style={dotTxt}>{sd.label}</span></span>
+                  <div className="uc" style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: dotc, flexShrink: 0, ...(isLightDot ? { border: '1px solid rgba(0,0,0,0.08)' } : {}) }} />
+                    <span style={{ fontSize: 13, fontWeight: 500, color: colors.textPrimary, whiteSpace: 'nowrap' }}>{sd.label}</span>
                     <div className="ua" style={{ display: 'none', position: 'absolute', top: -2, right: 0, gap: 3, zIndex: 5 }}>
                       {p.settlement_token ? (
                         <>
                           <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: 'none', background: '#1A1D21', color: '#fff', cursor: 'pointer' }}
                             onClick={(e) => { e.stopPropagation(); copyToClipboard(getLinkUrl(p.settlement_token!, 'settlement')); }}>복사</button>
-                          <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: '1px solid var(--border)', background: '#fff', cursor: 'pointer' }}
+                          <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: '1px solid #CBD1D8', background: '#fff', cursor: 'pointer' }}
                             onClick={(e) => { e.stopPropagation(); window.open(getLinkUrl(p.settlement_token!, 'settlement'), '_blank'); }}>열기</button>
                         </>
                       ) : isSettlementCurrent && p.published_url && ss !== 'paid' && ss !== 'docs_submitted' && ss !== 'payment_requested' ? (
@@ -1331,18 +1428,27 @@ export default function ManageClient() {
                 );
               };
 
+              const gridCols = paid
+                ? 'minmax(0,0.7fr) minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 28px'
+                : 'minmax(0,0.7fr) minmax(0,1.5fr) minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1fr) 28px';
+              const headers = paid
+                ? ['등록일', '인플루언서', '동의서', '기획안', '가편집본', '업로드', '정산']
+                : ['등록일', '인플루언서', '동의서', '업로드', '업로드일'];
+
               return (
-                <>
-                  {/* Header */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: paid ? '#8FAEE0' : '#CDD2D8' }} />
-                    <h2 style={{ fontSize: 18, fontWeight: 600, margin: 0 }}>{displayName(sc.name)}</h2>
-                    {campaignStatusBadge(sc.status)}
-                    <span style={{ cursor: 'pointer', display: 'inline-flex' }} onClick={() => openMemoPopover('campaign', sc.id, sc.memo)}>
-                      <MemoIcon hasMemo={!!sc.memo} />
-                    </span>
-                    <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <button style={btnGhost} onClick={() => openAddParticipant(sc.id)}>+ 참여자 추가</button>
+                <div style={{ maxWidth: 1100 }}>
+                  {/* Header row 1 */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: paid ? '#8FAEE0' : '#CDD2D8', ...(paid ? {} : { border: '1px solid rgba(0,0,0,0.08)' }) }} />
+                      <h2 style={{ fontSize: 17, fontWeight: 600, margin: 0 }}>{displayName(sc.name)}</h2>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', padding: '4px 10px', borderRadius: 12, fontSize: 12, fontWeight: 500, whiteSpace: 'nowrap', background: colors.grayBadgeBg, color: colors.grayBadgeText }}>{CAMPAIGN_STATUS_LABELS[sc.status]}</span>
+                      <span style={{ cursor: 'pointer', display: 'inline-flex' }} onClick={() => openMemoPopover('campaign', sc.id, sc.memo)}>
+                        <MemoIcon hasMemo={!!sc.memo} />
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <button style={{ padding: '6px 12px', background: 'none', border: '1px solid #CBD1D8', borderRadius: 7, fontSize: 12, fontWeight: 500, cursor: 'pointer', color: colors.textSecondary, fontFamily: 'var(--font)' }} onClick={() => openAddParticipant(sc.id)}>+ 참여자 추가</button>
                       <div style={{ position: 'relative' }}>
                         <MoreButton onClick={() => setCampaignMenuId(campaignMenuId === sc.id ? null : sc.id)} />
                         {campaignMenuId === sc.id && (
@@ -1370,19 +1476,38 @@ export default function ManageClient() {
                     </div>
                   </div>
 
-                  {/* Budget cards (paid campaigns only) */}
+                  {/* Meta line */}
+                  <div style={{ fontSize: 12, fontWeight: 400, color: '#7C848D', marginBottom: 14 }}>
+                    {metaItems.join(' · ')}
+                  </div>
+
+                  {/* Budget cards (paid only) */}
                   {paid && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginBottom: 16, maxWidth: 620 }}>
-                      {[
-                        { label: '예산', value: budget },
-                        { label: '배정', value: allocated },
-                        { label: '소진', value: paidAmount },
-                      ].map(item => (
-                        <div key={item.label} style={{ ...sectionStyle, padding: '14px 16px', marginBottom: 0 }}>
-                          <div style={{ fontSize: 12, color: colors.textInfo, marginBottom: 6 }}>{item.label}</div>
-                          <div style={{ fontSize: 18, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatKRW(item.value)}</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginBottom: 18, maxWidth: 1100 }}>
+                      <div style={{ background: '#F7F9FB', border: '1px solid #CBD1D8', borderRadius: 10, padding: '18px 20px', minHeight: 92, display: 'flex', flexDirection: 'column' as const, justifyContent: 'center' }}>
+                        <div style={{ fontSize: 12, fontWeight: 500, color: '#7C848D', marginBottom: 6 }}>예산</div>
+                        <div>
+                          <span style={{ fontSize: 24, fontWeight: 600, lineHeight: '1.1' }}>{fmtNum(budget)}</span>
+                          <span style={{ fontSize: 12, fontWeight: 400, color: '#7C848D', marginLeft: 2 }}>원</span>
                         </div>
-                      ))}
+                      </div>
+                      <div style={{ background: '#F7F9FB', border: '1px solid #CBD1D8', borderRadius: 10, padding: '18px 20px', minHeight: 92, display: 'flex', flexDirection: 'column' as const, justifyContent: 'center' }}>
+                        <div style={{ fontSize: 12, fontWeight: 500, color: '#7C848D', marginBottom: 6 }}>배정</div>
+                        <div>
+                          <span style={{ fontSize: 24, fontWeight: 600, lineHeight: '1.1' }}>{fmtNum(allocated)}</span>
+                          <span style={{ fontSize: 12, fontWeight: 400, color: '#7C848D', marginLeft: 2 }}>원</span>
+                        </div>
+                      </div>
+                      <div style={{ background: '#F7F9FB', border: '1px solid #CBD1D8', borderRadius: 10, padding: '18px 20px', minHeight: 92, display: 'flex', flexDirection: 'column' as const, justifyContent: 'center' }}>
+                        <div style={{ fontSize: 12, fontWeight: 500, color: '#7C848D', marginBottom: 6 }}>소진</div>
+                        <div>
+                          <span style={{ fontSize: 24, fontWeight: 600, lineHeight: '1.1' }}>{burnPct}</span>
+                          <span style={{ fontSize: 12, fontWeight: 400, color: '#7C848D', marginLeft: 2 }}>%</span>
+                        </div>
+                        <div style={{ height: 5, borderRadius: 3, marginTop: 9, background: '#E4E8EC' }}>
+                          <div style={{ height: '100%', borderRadius: 3, width: `${Math.min(burnPct, 100)}%`, background: burnPct > 100 ? '#C08030' : '#8FAEE0' }} />
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -1390,7 +1515,7 @@ export default function ManageClient() {
                   {expandedMemo === sc.id && (
                     <div style={{ marginBottom: 12, padding: '10px 12px', background: colors.grayBadgeBg, borderRadius: 8 }}>
                       <textarea
-                        style={{ ...inputStyle, minHeight: 48, fontSize: 13, background: colors.surface }}
+                        style={{ ...inputStyle, minHeight: 48, fontSize: 13, background: '#FFFFFF' }}
                         value={campaignMemoEdit ?? sc.memo ?? ''}
                         onChange={(e) => setCampaignMemoEdit(e.target.value)}
                         onFocus={() => { if (campaignMemoEdit === null) setCampaignMemoEdit(sc.memo || ''); }}
@@ -1406,102 +1531,75 @@ export default function ManageClient() {
                     </div>
                   )}
 
-                  {/* Participant table */}
-                  <div style={{ maxWidth: 1100 }}>
-                    {/* Table header */}
-                    <div style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 24px',
-                      padding: '0 12px', height: 36, alignItems: 'center',
-                      borderBottom: `0.5px solid ${colors.borderLight}`,
-                    }}>
-                      {['인플루언서', '단계', '기획안', '가편집본', '업로드', '정산'].map(h => (
-                        <span key={h} style={{ fontSize: 12, color: colors.textInfo, fontWeight: 450 }}>{h}</span>
-                      ))}
-                      <span />
-                    </div>
+                  {/* Table header */}
+                  <div style={{
+                    display: 'grid', gridTemplateColumns: gridCols,
+                    gap: paid ? 8 : 12, paddingBottom: 8, alignItems: 'center',
+                    borderBottom: '1px solid #CBD1D8',
+                  }}>
+                    {headers.map((h) => {
+                      const isSortCol = h === '등록일';
+                      return (
+                        <span
+                          key={h}
+                          className={isSortCol ? 'sort-header' : undefined}
+                          style={{
+                            fontSize: 12,
+                            color: isSortCol ? colors.textPrimary : '#7C848D',
+                            fontWeight: 500,
+                            textAlign: 'center',
+                            ...(isSortCol ? { cursor: 'pointer', userSelect: 'none' as const, borderRadius: 4, padding: '2px 0' } : {}),
+                          }}
+                          onClick={isSortCol ? toggleCreatedAtSort : undefined}
+                        >
+                          {h}
+                          {isSortCol && (
+                            <span style={{ fontSize: 10, marginLeft: 2, display: 'inline-block', width: 12 }}>
+                              {createdAtSort === 'asc' ? '↑' : '↓'}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                    <span />
+                  </div>
 
-                    {/* Table rows */}
-                    {sorted.map((p, rowIdx) => {
-                      const pName = p.display_name || p.name || '(채널명 미입력)';
-                      const progress = progressMap.get(p.id)!;
-                      const step = getParticipantStep(p as unknown as Record<string, unknown>, skip);
-                      const isCompleted = progress.currentStage === 'complete';
-                      const hasFee = (p.fee || 0) > 0;
+                  {/* Table rows */}
+                  {sorted.map((p, rowIdx) => {
+                    const pName = p.name || p.display_name || '(채널명 미입력)';
+                    const progress = progressMap.get(p.id)!;
+                    const hasFee = paid && (p.fee || 0) > 0;
 
-                      // Consent cell in "단계" column
-                      const consentLabel = p.consent_status === 'agreed'
-                        ? <span style={dotWrap}><span style={dot(DOT.green)} /><span style={dotTxt}>동의 완료</span></span>
-                        : p.consent_status === 'sent'
-                        ? <span style={dotWrap}><span style={dot(DOT.orange)} /><span style={dotTxt}>발송 완료</span></span>
-                        : p.consent_status === 'expired'
-                        ? <span style={dotWrap}><span style={dot(DOT.orange)} /><span style={dotTxt}>만료</span></span>
-                        : <span style={dotWrap}><span style={dot(DOT.gray)} /><span style={dotTxt}>미발송</span></span>;
-
+                    if (paid) {
                       return (
                         <div
                           key={p.id}
                           style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 24px',
-                            padding: '0 12px', minHeight: spacing.tableRowH, alignItems: 'center',
-                            borderBottom: rowIdx < sorted.length - 1 ? `0.5px solid ${colors.borderLight}` : 'none',
+                            display: 'grid', gridTemplateColumns: gridCols,
+                            gap: 8, height: 54, alignItems: 'center',
+                            borderBottom: rowIdx < sorted.length - 1 ? '1px solid #E3E7EB' : 'none',
                             cursor: 'pointer',
                           }}
                           onClick={() => { setDetailPart(p); setDetailCampaign(sc); }}
                           onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#F7F9FB'; }}
                           onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = ''; }}
                         >
-                          {/* 인플루언서 */}
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 500, fontSize: 13.5, color: pName !== '(채널명 미입력)' ? colors.textPrimary : colors.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <div style={{ textAlign: 'center' }}>
+                            <span style={{ fontSize: 13, color: colors.textMuted }}>{fmtRegDate(p.created_at)}</span>
+                          </div>
+                          <div style={{ minWidth: 0, textAlign: 'center' }}>
+                            <div style={{ fontWeight: 600, fontSize: 13, color: pName !== '(채널명 미입력)' ? colors.textPrimary : colors.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
                               {pName}
                               {p.memo && <MemoIcon hasMemo size={10} />}
                             </div>
-                            {hasFee && <div style={{ fontSize: 11, color: colors.textMuted, marginTop: 1 }}>{fmtKRW(p.fee)}</div>}
-                            {!hasFee && p.handle && <div style={{ fontSize: 11, color: colors.textMuted, marginTop: 1 }}>@{p.handle}</div>}
+                            {hasFee && <div style={{ fontSize: 11, fontWeight: 400, color: '#7C848D', marginTop: 1 }}>{fmtKRW(p.fee)}</div>}
                           </div>
-
-                          {/* 단계 */}
-                          <div className="uc" style={{ position: 'relative' }}>
-                            {isCompleted ? (
-                              <span style={{ fontSize: 12.5, color: colors.mint, fontWeight: 500 }}>완료</span>
-                            ) : step === 'consent' ? (
-                              <>
-                                {consentLabel}
-                                <div className="ua" style={{ display: 'none', position: 'absolute', top: -2, right: 0, gap: 3, zIndex: 5 }}>
-                                  {p.consent_token ? (
-                                    <>
-                                      <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: 'none', background: '#1A1D21', color: '#fff', cursor: 'pointer' }}
-                                        onClick={(e) => { e.stopPropagation(); copyToClipboard(getLinkUrl(p.consent_token!, 'consent')); }}>복사</button>
-                                      <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: '1px solid var(--border)', background: '#fff', cursor: 'pointer' }}
-                                        onClick={(e) => { e.stopPropagation(); window.open(getLinkUrl(p.consent_token!, 'consent'), '_blank'); }}>열기</button>
-                                    </>
-                                  ) : p.consent_status !== 'agreed' ? (
-                                    <button style={{ padding: '2px 6px', fontSize: 10, borderRadius: 4, border: 'none', background: '#1A1D21', color: '#fff', cursor: 'pointer' }}
-                                      onClick={(e) => { e.stopPropagation(); handleUpdateParticipant(p.id, { generate_consent_token: true }); }}>발송</button>
-                                  ) : null}
-                                </div>
-                              </>
-                            ) : (
-                              <span style={{ fontSize: 12.5, color: colors.textSecondary }}>{STEP_LABELS[step] || step}</span>
-                            )}
-                          </div>
-
-                          {/* 기획안 */}
-                          <div>{renderStepCell(p, 'proposal', progress, skip.skipDraft)}</div>
-
-                          {/* 가편집본 */}
-                          <div>{renderStepCell(p, 'roughCut', progress, skip.skipEdit)}</div>
-
-                          {/* 업로드 */}
-                          <div>{renderStepCell(p, 'upload', progress, false)}</div>
-
-                          {/* 정산 */}
-                          <div>{renderSettlementCell(p, progress)}</div>
-
-                          {/* ⋯ menu */}
-                          <div style={{ position: 'relative' }} onClick={e => e.stopPropagation()}>
+                          <div>{renderConsentCell(p)}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderStepCell(p, 'proposal', progress, skip.skipDraft)}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderStepCell(p, 'roughCut', progress, skip.skipEdit)}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderStepCell(p, 'upload', progress, false)}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderSettlementCell(p, progress)}</div>
+                          <div style={{ position: 'relative', display: 'flex', justifyContent: 'center' }} onClick={e => e.stopPropagation()}>
                             <MoreButton onClick={() => setPartMenuId(partMenuId === p.id ? null : p.id)} />
                             {partMenuId === p.id && (
                               <Menu
@@ -1509,7 +1607,7 @@ export default function ManageClient() {
                                 items={[
                                   { label: '참여자 수정', onClick: () => openEditParticipant(p) },
                                   ...(p.consent_token ? [{ label: '동의서 열기', onClick: () => window.open(getLinkUrl(p.consent_token!, 'consent'), '_blank') }] : []),
-                                  { label: '모든 진행 기록 초기화', onClick: () => { setResetModal({ type: 'participant', id: p.id, name: (p.display_name || p.name || p.channel || ''), confirmName: (p.channel || p.display_name || p.name || '') }); setResetConfirmInput(''); setResetError(''); } },
+                                  { label: '모든 진행 기록 초기화', onClick: () => { setResetModal({ type: 'participant', id: p.id, name: (p.name || p.display_name || p.channel || ''), confirmName: (p.channel || p.name || p.display_name || '') }); setResetConfirmInput(''); setResetError(''); } },
                                   { label: '삭제', onClick: () => openDeleteParticipant(p), danger: true },
                                 ]}
                               />
@@ -1517,17 +1615,95 @@ export default function ManageClient() {
                           </div>
                         </div>
                       );
-                    })}
+                    } else {
+                      const upInfo = progress.upload;
+                      const upDone = upInfo.done;
+                      const upCurrent = progress.currentStage === 'upload';
+                      const upDateStr = upDone && upInfo.date ? fmtDate(upInfo.date) : null;
+                      return (
+                        <div
+                          key={p.id}
+                          style={{
+                            display: 'grid', gridTemplateColumns: gridCols,
+                            gap: 12, height: 54, alignItems: 'center',
+                            borderBottom: rowIdx < sorted.length - 1 ? '1px solid #E3E7EB' : 'none',
+                            cursor: 'pointer',
+                          }}
+                          onClick={() => { setDetailPart(p); setDetailCampaign(sc); }}
+                          onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#F7F9FB'; }}
+                          onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = ''; }}
+                        >
+                          <div style={{ textAlign: 'center' }}>
+                            <span style={{ fontSize: 13, color: colors.textMuted }}>{fmtRegDate(p.created_at)}</span>
+                          </div>
+                          <div style={{ minWidth: 0, textAlign: 'center' }}>
+                            <div style={{ fontWeight: 600, fontSize: 13, color: pName !== '(채널명 미입력)' ? colors.textPrimary : colors.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                              {pName}
+                              {p.memo && <MemoIcon hasMemo size={10} />}
+                            </div>
+                            <div style={{ fontSize: 11, fontWeight: 400, color: '#7C848D', marginTop: 1 }}>제품 제공</div>
+                          </div>
+                          <div>{renderConsentCell(p)}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, cursor: !upDone ? 'pointer' : undefined }}
+                            onClick={!upDone ? (e: React.MouseEvent) => {
+                              e.stopPropagation();
+                              const kst = new Date(Date.now() + 9 * 3600000);
+                              setEditStepModal({
+                                participantId: p.id, step: 'upload', stepLabel: '업로드',
+                                link: '', receivedDate: kst.toISOString().slice(0, 10), memo: '', noLink: false,
+                                fileUrl: '', originalFilename: '', mimeType: '', fileSize: 0, contentType: '',
+                              });
+                              setEditStepError('');
+                            } : undefined}>
+                            {upDone ? (
+                              <><span style={{ width: 8, height: 8, borderRadius: '50%', background: '#86C9A8', flexShrink: 0 }} /><span style={{ fontSize: 13, fontWeight: 500, color: colors.textPrimary }}>완료</span></>
+                            ) : upCurrent ? (
+                              <>
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#CDD2D8', flexShrink: 0, border: '1px solid rgba(0,0,0,0.08)' }} />
+                                <span style={{ fontSize: 13, fontWeight: 500, color: colors.textPrimary }}>대기</span>
+                              </>
+                            ) : (
+                              <span style={{ fontSize: 13, fontWeight: 400, color: '#C4CAD1' }}>—</span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {upDateStr ? (
+                              p.published_url ? (
+                                <a href={p.published_url} target="_blank" rel="noopener noreferrer"
+                                   style={{ fontSize: 13, fontWeight: 500, color: colors.textPrimary, textDecoration: 'none', borderBottom: '1px solid #C9CED4', paddingBottom: 1 }}>{upDateStr}</a>
+                              ) : (
+                                <span style={{ fontSize: 13, fontWeight: 500, color: colors.textPrimary }}>{upDateStr}</span>
+                              )
+                            ) : (
+                              <span style={{ fontSize: 13, fontWeight: 400, color: '#C4CAD1' }}>—</span>
+                            )}
+                          </div>
+                          <div style={{ position: 'relative', display: 'flex', justifyContent: 'center' }} onClick={e => e.stopPropagation()}>
+                            <MoreButton onClick={() => setPartMenuId(partMenuId === p.id ? null : p.id)} />
+                            {partMenuId === p.id && (
+                              <Menu
+                                onClose={() => setPartMenuId(null)}
+                                items={[
+                                  { label: '참여자 수정', onClick: () => openEditParticipant(p) },
+                                  ...(p.consent_token ? [{ label: '동의서 열기', onClick: () => window.open(getLinkUrl(p.consent_token!, 'consent'), '_blank') }] : []),
+                                  { label: '모든 진행 기록 초기화', onClick: () => { setResetModal({ type: 'participant', id: p.id, name: (p.name || p.display_name || p.channel || ''), confirmName: (p.channel || p.name || p.display_name || '') }); setResetConfirmInput(''); setResetError(''); } },
+                                  { label: '삭제', onClick: () => openDeleteParticipant(p), danger: true },
+                                ]}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+                  })}
 
-                    {/* Empty state */}
-                    {parts.length === 0 && (
-                      <div style={{ padding: '40px 0', textAlign: 'center' }}>
-                        <p style={{ fontSize: 13, color: colors.textMuted }}>등록된 참여자가 없습니다</p>
-                        <p style={{ fontSize: 12, color: colors.textMuted, marginTop: 4 }}>&quot;+ 참여자 추가&quot; 버튼으로 추가하세요</p>
-                      </div>
-                    )}
-                  </div>
-                </>
+                  {/* Empty state */}
+                  {parts.length === 0 && (
+                    <div style={{ padding: '40px 0', textAlign: 'center' }}>
+                      <p style={{ fontSize: 13, color: colors.textMuted }}>참여자가 없습니다</p>
+                    </div>
+                  )}
+                </div>
               );
             })() : (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 400 }}>
@@ -1543,7 +1719,6 @@ export default function ManageClient() {
             )}
           </div>
         </div>
-
         {/* Campaign Create/Edit Modal */}
         {showCampaignModal && (
           <div style={modalOverlay} onMouseDown={(e) => { mouseDownRef.current = e.target; }} onClick={(e) => { if (e.target === e.currentTarget && mouseDownRef.current === e.currentTarget) setShowCampaignModal(false); }}>

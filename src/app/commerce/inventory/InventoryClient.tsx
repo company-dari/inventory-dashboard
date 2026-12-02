@@ -164,23 +164,43 @@ export default function InventoryClient({
   /* ---------------------------------------------------------------- */
 
   const optionRows: OptionRow[] = useMemo(() => {
-    const rows: OptionRow[] = [];
+    // 1. Aggregate by product+option (multiple VIDs can share same product+option)
+    const agg = new Map<string, { unitStock: number; dailyAvg30: number; sales30d: number; vendorItemId: string }>();
     for (const r of rocketItems) {
       if (r.product === '분류 필요') continue;
       if (r.unitStock === 0 && r.sales30d === 0) continue;
-      const daysLeft30 = r.dailyAvg30 > 0 ? Math.floor(r.unitStock / r.dailyAvg30) : null;
+      const key = `${r.product}|${r.option}`;
+      const prev = agg.get(key);
+      if (prev) {
+        prev.unitStock += r.unitStock;
+        prev.dailyAvg30 += r.dailyAvg30;
+        prev.sales30d += r.sales30d;
+      } else {
+        agg.set(key, { unitStock: r.unitStock, dailyAvg30: r.dailyAvg30, sales30d: r.sales30d, vendorItemId: r.vendorItemId });
+      }
+    }
+
+    // 2. Build rows from aggregated data
+    const rows: OptionRow[] = [];
+    for (const [key, v] of agg) {
+      const [product, option] = key.split('|');
+      const daysLeft30 = v.dailyAvg30 > 0 ? Math.floor(v.unitStock / v.dailyAvg30) : null;
       rows.push({
-        product: r.product, option: r.option, vendorItemId: r.vendorItemId,
-        unitStock: r.unitStock, daysLeft30, dailyAvg30: r.dailyAvg30, sales30d: r.sales30d,
+        product, option, vendorItemId: v.vendorItemId,
+        unitStock: v.unitStock, daysLeft30, dailyAvg30: v.dailyAvg30, sales30d: v.sales30d,
         ezDomesticStock: 0,
         status: 'stable', actionLabel: '—', transferable: false,
       });
     }
+
+    // 3. Attach 3PL (ezadmin domestic) stock per product
     const ezByProduct = new Map<string, number>();
     for (const e of ezadminItems) {
       if (!e.mapped || e.stockType !== 'finished' || e.variantType !== 'domestic') continue;
       ezByProduct.set(e.product, (ezByProduct.get(e.product) ?? 0) + e.availableStock);
     }
+
+    // 4. Determine status
     for (const row of rows) {
       row.ezDomesticStock = ezByProduct.get(row.product) ?? 0;
       row.transferable = row.ezDomesticStock >= row.sales30d && row.ezDomesticStock > 0;

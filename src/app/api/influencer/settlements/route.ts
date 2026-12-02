@@ -18,14 +18,24 @@ export async function GET(req: NextRequest) {
     const docType = req.nextUrl.searchParams.get('doc_type') || 'biz_reg_cert';
     if (!participantId) return NextResponse.json({ error: 'participant_id required' }, { status: 400 });
 
-    const pathColumn = docType === 'identity_doc' ? 'identity_doc_file_path' : 'biz_reg_file_path';
-    const { data: p } = await supabaseAdmin
-      .from('inf_participants')
-      .select(pathColumn)
-      .eq('id', participantId)
-      .single();
-
-    const filePath = (p as Record<string, string | null>)?.[pathColumn];
+    const pathColumnMap: Record<string, string> = {
+      identity_doc: 'identity_doc_file_path',
+      biz_reg_cert: 'biz_reg_file_path',
+      bank_book_copy: 'bank_book_file_path',
+    };
+    // Storage에서 직접 파일 찾기 (DB 칼럼 불필요)
+    const filePrefix: Record<string, string> = {
+      identity_doc: 'identity_doc',
+      biz_reg_cert: 'biz_reg_cert',
+      biz_reg: 'biz_reg_cert',
+      bank_book_copy: 'bank_book_copy',
+    };
+    const prefix = filePrefix[docType] || 'biz_reg_cert';
+    const { data: files } = await supabaseAdmin.storage
+      .from('settlement-docs')
+      .list(participantId, { limit: 20 });
+    const match = files?.find(f => f.name.startsWith(prefix));
+    const filePath = match ? `${participantId}/${match.name}` : null;
     if (!filePath) return NextResponse.json({ url: null });
 
     const { data } = await supabaseAdmin.storage
@@ -99,15 +109,17 @@ export async function GET(req: NextRequest) {
         id, name, display_name, handle, channel, fee, bank_name, bank_holder, business_name,
         ssn_enc, bank_account_enc, business_reg_enc, real_name_enc,
         campaign_id, published_url, planned_upload_date, planned_payment_date, post_type, post_count,
-        settlement_status, biz_reg_file_path, identity_doc_file_path,
+        settlement_status, identity_doc_file_path, biz_reg_file_path, bank_book_file_path,
         inf_campaigns(name)
       )
     `)
     .order('created_at', { ascending: false });
 
-  // Fallback if new columns don't exist
-  if (settlementQuery.error?.message?.includes('column')) {
-    settlementQuery = await supabaseAdmin
+  let { data, error } = settlementQuery;
+
+  // Fallback if doc columns don't exist yet
+  if (error?.message?.includes('does not exist')) {
+    const fallback = await supabaseAdmin
       .from('inf_settlements')
       .select(`
         *,
@@ -115,14 +127,14 @@ export async function GET(req: NextRequest) {
           id, name, display_name, handle, channel, fee, bank_name, bank_holder, business_name,
           ssn_enc, bank_account_enc, business_reg_enc, real_name_enc,
           campaign_id, published_url, planned_upload_date, planned_payment_date, post_type, post_count,
-          settlement_status,
+          settlement_status, identity_doc_file_path,
           inf_campaigns(name)
         )
       `)
       .order('created_at', { ascending: false });
+    data = fallback.data;
+    error = fallback.error;
   }
-
-  const { data, error } = settlementQuery;
 
   if (error) {
     console.error('[settlements GET]', error.message);
@@ -143,6 +155,24 @@ export async function GET(req: NextRequest) {
       supabaseAdmin.from('inf_access_logs').insert(logs).then(() => {});
     }
   }
+
+  // ── Storage 실제 파일 존재 여부 배치 확인 ──
+  const uniquePids = [...new Set(
+    (data ?? []).map((s: any) => s.inf_participants?.id).filter(Boolean) as string[]
+  )];
+  const storageFiles = new Map<string, string[]>();
+  await Promise.all(
+    uniquePids.map(async (pid) => {
+      try {
+        const { data: files } = await supabaseAdmin.storage
+          .from('settlement-docs')
+          .list(pid, { limit: 20 });
+        if (files && files.length > 0) {
+          storageFiles.set(pid, files.map(f => `${pid}/${f.name}`));
+        }
+      } catch { /* folder may not exist */ }
+    })
+  );
 
   const rows = (data ?? []).map((s: any) => {
     const p = s.inf_participants;
@@ -171,8 +201,42 @@ export async function GET(req: NextRequest) {
     } catch (e) { console.error(`[settlements] business_reg decrypt fail pid=${p?.id}`, (e as Error).message); }
     try { if (p?.real_name_enc) realName = decrypt(p.real_name_enc); } catch (e) { console.error(`[settlements] real_name decrypt fail pid=${p?.id}`, (e as Error).message); }
 
+    // Storage 실제 파일 존재 기반 판정
+    const dbDocPath = p?.identity_doc_file_path ?? null;
+    const filesInFolder = storageFiles.get(p?.id) ?? [];
+    const identityDocFiles = filesInFolder.filter(f => f.includes('/identity_doc'));
+    const hasDocInStorage = identityDocFiles.length > 0;
+    const effectiveDocPath = dbDocPath && identityDocFiles.includes(dbDocPath)
+      ? dbDocPath
+      : identityDocFiles[0] ?? null;
+
+    // biz_reg / bank_book — Storage 기반 판정
+    const bizRegFiles = filesInFolder.filter(f => f.includes('/biz_reg_cert'));
+    const bankBookFiles = filesInFolder.filter(f => f.includes('/bank_book_copy'));
+
+    // Stale path 보정 (fire-and-forget)
+    if (p?.id && dbDocPath && !identityDocFiles.includes(dbDocPath) && !hasDocInStorage) {
+      supabaseAdmin.from('inf_participants')
+        .update({ identity_doc_file_path: null })
+        .eq('id', p.id).then(() => {});
+    } else if (p?.id && !dbDocPath && effectiveDocPath) {
+      supabaseAdmin.from('inf_participants')
+        .update({ identity_doc_file_path: effectiveDocPath })
+        .eq('id', p.id).then(() => {});
+    }
+
+    // Restore original tax_type from memo if it was remapped due to DB constraint
+    let effectiveTaxType = s.tax_type;
+    if (s.memo) {
+      try {
+        const m = JSON.parse(s.memo);
+        if (m._original_tax_type) effectiveTaxType = m._original_tax_type;
+      } catch { /* not JSON */ }
+    }
+
     return {
       ...s,
+      tax_type: effectiveTaxType,
       participant_id: p?.id ?? '',
       participant_name: p?.name || p?.display_name || '',
       participant_handle: p?.handle ?? null,
@@ -190,11 +254,21 @@ export async function GET(req: NextRequest) {
       has_ssn: !!p?.ssn_enc,
       has_bank_account: !!p?.bank_account_enc,
       has_business_reg: !!p?.business_reg_enc,
-      has_biz_reg_file: !!p?.biz_reg_file_path,
-      has_identity_doc: !!p?.identity_doc_file_path,
+      has_biz_reg_file: bizRegFiles.length > 0,
+      has_bank_book_copy: bankBookFiles.length > 0,
+      has_identity_doc: hasDocInStorage,
+      id_doc_path: effectiveDocPath,
+      id_doc_original_name: null,
+      id_doc_uploaded_at: null,
       planned_payment_date: p?.planned_payment_date ?? null,
       settlement_status: p?.settlement_status ?? null,
-      invoice_status: s.invoice_status ?? null,
+      invoice_status: s.invoice_status ?? (() => {
+        // Fallback: read from memo JSON if column doesn't exist yet
+        if (s.memo) {
+          try { const m = JSON.parse(s.memo); return m._invoice_status ?? null; } catch { return null; }
+        }
+        return null;
+      })(),
       revision_message: s.revision_message ?? null,
       actual_paid_date: s.actual_paid_date ?? null,
       income_tax_amount: s.income_tax_amount ?? null,
@@ -323,25 +397,23 @@ export async function PUT(req: NextRequest) {
     if (body.payment_status) updates.payment_status = body.payment_status;
     if (body.payment_status === 'paid') updates.paid_date = new Date().toISOString().slice(0, 10);
 
-    const results = [];
-    for (const id of body.ids) {
-      const { data, error } = await supabaseAdmin
-        .from('inf_settlements')
-        .update(updates)
-        .eq('id', id)
-        .select()
-        .single();
+    const results = await Promise.all(
+      body.ids.map(async (id: string) => {
+        const { data, error } = await supabaseAdmin
+          .from('inf_settlements')
+          .update(updates)
+          .eq('id', id)
+          .select()
+          .single();
 
-      if (!error && data) {
-        // Sync settlement_status on participant
+        if (error || !data) return null;
+
         if (body.payment_status === 'paid' && data.participant_id) {
-          await supabaseAdmin
-            .from('inf_participants')
+          await supabaseAdmin.from('inf_participants')
             .update({ settlement_status: 'paid' })
             .eq('id', data.participant_id);
         } else if (body.payment_status === 'confirmed' && data.participant_id) {
-          await supabaseAdmin
-            .from('inf_participants')
+          await supabaseAdmin.from('inf_participants')
             .update({ settlement_status: 'payment_waiting' })
             .eq('id', data.participant_id);
         }
@@ -351,10 +423,10 @@ export async function PUT(req: NextRequest) {
           field_name: 'payment_status',
           action: `batch_update_${body.payment_status}`,
         });
-        results.push(data);
-      }
-    }
-    return NextResponse.json(results);
+        return data;
+      })
+    );
+    return NextResponse.json(results.filter(Boolean));
   }
 
   // Single update (generic)
@@ -387,12 +459,49 @@ export async function PUT(req: NextRequest) {
     updates.paid_date = new Date().toISOString().slice(0, 10);
   }
 
-  const { data, error } = await supabaseAdmin
+  // invoice_status: try column first, fall back to memo JSON if column missing
+  let invoiceStatusFallback: string | null = null;
+  if (updates.invoice_status !== undefined) {
+    invoiceStatusFallback = updates.invoice_status;
+  }
+
+  let { data, error } = await supabaseAdmin
     .from('inf_settlements')
     .update(updates)
     .eq('id', id)
     .select()
     .single();
+
+  if (error?.message?.includes('invoice_status') && error.message.includes('column')) {
+    // Column doesn't exist yet — store in memo as JSON fallback
+    const fallbackUpdates = { ...updates };
+    delete fallbackUpdates.invoice_status;
+
+    // Read current memo to preserve existing content
+    const { data: current } = await supabaseAdmin
+      .from('inf_settlements')
+      .select('memo')
+      .eq('id', id)
+      .single();
+
+    let memoObj: Record<string, unknown> = {};
+    if (current?.memo) {
+      try { memoObj = JSON.parse(current.memo); } catch { memoObj = { _text: current.memo }; }
+    }
+    if (invoiceStatusFallback !== null) {
+      memoObj._invoice_status = invoiceStatusFallback;
+    }
+    fallbackUpdates.memo = JSON.stringify(memoObj);
+
+    const retry = await supabaseAdmin
+      .from('inf_settlements')
+      .update(fallbackUpdates)
+      .eq('id', id)
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -487,23 +596,13 @@ export async function POST(req: NextRequest) {
       `)
       .in('id', ids);
 
-    const exportRows = [];
-    for (const s of settlements ?? []) {
-      const p = (s as any).inf_participants;
+    const exportRows = (settlements ?? []).map((s: any) => {
+      const p = s.inf_participants;
       let bankAccount = '';
       try {
         if (p?.bank_account_enc) bankAccount = decrypt(p.bank_account_enc);
       } catch { /* ignore */ }
-
-      // Log export access
-      await supabaseAdmin.from('inf_access_logs').insert({
-        actor_id: user.id,
-        participant_id: p?.id,
-        field_name: 'bank_account',
-        action: 'export_excel',
-      });
-
-      exportRows.push({
+      return {
         name: p?.display_name ?? p?.name ?? '',
         campaign: p?.inf_campaigns?.name ?? '',
         bank_name: p?.bank_name ?? '',
@@ -512,7 +611,20 @@ export async function POST(req: NextRequest) {
         gross_amount: s.gross_amount,
         tax_amount: s.tax_amount,
         net_amount: s.net_amount,
-      });
+      };
+    });
+
+    // Batch log insert (fire-and-forget)
+    const logEntries = (settlements ?? [])
+      .filter((s: any) => s.inf_participants?.id)
+      .map((s: any) => ({
+        actor_id: user.id,
+        participant_id: s.inf_participants.id,
+        field_name: 'bank_account',
+        action: 'export_excel',
+      }));
+    if (logEntries.length > 0) {
+      supabaseAdmin.from('inf_access_logs').insert(logEntries).then(() => {});
     }
 
     return NextResponse.json(exportRows);

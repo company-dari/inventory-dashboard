@@ -110,6 +110,9 @@ export async function GET(req: NextRequest) {
     `confirmed_draft_date.gte.${start},confirmed_draft_date.lte.${end}`,
     `confirmed_edit_date.gte.${start},confirmed_edit_date.lte.${end}`,
     `confirmed_upload_date.gte.${start},confirmed_upload_date.lte.${end}`,
+    `uploaded_at.gte.${start},uploaded_at.lte.${end}`,
+    `draft_received_at.gte.${start},draft_received_at.lte.${end}`,
+    `edit_received_at.gte.${start},edit_received_at.lte.${end}`,
   ].join(',');
 
   // Parallel fetch: participants + payment schedule setting
@@ -197,8 +200,8 @@ export async function GET(req: NextRequest) {
     if (!paid && (uploadedAt || p.published_url)) continue;
 
     if (paid) {
-      // Draft event
-      const draftDate = confirmedDraft || (p.planned_draft_date as string | null);
+      // Draft event — actual received date takes priority
+      const draftDate = draftReceivedAt ? toDateStr(new Date(draftReceivedAt)) : (confirmedDraft || (p.planned_draft_date as string | null));
       if (draftDate) {
         events.push({
           id: `${participantId}_draft`,
@@ -215,8 +218,8 @@ export async function GET(req: NextRequest) {
         });
       }
 
-      // Edit event
-      const editDate = confirmedEdit || (p.planned_edit_date as string | null);
+      // Edit event — actual received date takes priority
+      const editDate = editReceivedAt ? toDateStr(new Date(editReceivedAt)) : (confirmedEdit || (p.planned_edit_date as string | null));
       if (editDate) {
         events.push({
           id: `${participantId}_edit`,
@@ -233,8 +236,8 @@ export async function GET(req: NextRequest) {
         });
       }
 
-      // Upload event
-      const uploadDate = confirmedUpload || (p.planned_upload_date as string | null);
+      // Upload event — actual upload date takes priority
+      const uploadDate = uploadedAt ? toDateStr(new Date(uploadedAt)) : (confirmedUpload || (p.planned_upload_date as string | null));
       if (uploadDate) {
         events.push({
           id: `${participantId}_upload`,
@@ -251,8 +254,8 @@ export async function GET(req: NextRequest) {
         });
       }
     } else {
-      // Free collab: upload event only
-      const uploadDate = confirmedUpload || (p.planned_upload_date as string | null);
+      // Free collab: upload event only — actual upload date takes priority
+      const uploadDate = uploadedAt ? toDateStr(new Date(uploadedAt)) : (confirmedUpload || (p.planned_upload_date as string | null));
       if (uploadDate) {
         events.push({
           id: `${participantId}_upload`,

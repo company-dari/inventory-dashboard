@@ -304,6 +304,16 @@ export default function CalendarView({ onParticipantClick }: CalendarViewProps) 
     fetchEvents();
   }, [fetchEvents]);
 
+  // ─ Refetch on window focus (fresh data after editing on other pages) ─
+  useEffect(() => {
+    const onFocus = () => {
+      lastFetchRange.current = '';
+      fetchEvents();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [fetchEvents]);
+
   // ─ Close popover on outside click / Esc ─
   useEffect(() => {
     function handleClick(e: MouseEvent) {

@@ -1,42 +1,111 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { formatNumber } from '@/lib/helpers';
-import { SKU_STATUS_CONFIG } from '../constants';
 import type { OptionRow } from '../types';
 
 /* ------------------------------------------------------------------ */
-/*  Status priority for sorting                                        */
+/*  Constants                                                          */
 /* ------------------------------------------------------------------ */
 
-const STATUS_PRIORITY: Record<string, number> = {
-  critical: 0, shortage: 1, warning: 2, transfer_ok: 3, stable: 4,
+const PRODUCT_FILTERS = ['전체', '클렌징밤', '클렌징폼', '세럼'] as const;
+const PRODUCT_ORDER = ['클렌징밤', '클렌징폼', '세럼'];
+
+/* ------------------------------------------------------------------ */
+/*  Sort helper                                                        */
+/* ------------------------------------------------------------------ */
+
+function optionSortKey(option: string): number {
+  if (option === '단품') return 0;
+  const m = option.match(/(\d+)개/);
+  return m ? parseInt(m[1]) : 99;
+}
+
+/* ------------------------------------------------------------------ */
+/*  RG / 3PL status                                                    */
+/* ------------------------------------------------------------------ */
+
+function rgStatus(row: OptionRow): { text: string; dot: string; color: string } {
+  if (row.unitStock === 0 || row.daysLeft30 === 0) return { text: '긴급', dot: '#E58AA8', color: '#D95F8D' };
+  if (row.daysLeft30 !== null && row.daysLeft30 <= 30) return { text: '주의', dot: '#8FAEE0', color: '#7A9FD4' };
+  return { text: '안정', dot: '#C9D0D8', color: '#8A94A6' };
+}
+
+function plStatus(row: OptionRow): { text: string; dot: string; color: string } {
+  const rgNeedsStock = row.unitStock === 0 || row.daysLeft30 === 0
+    || (row.daysLeft30 !== null && row.daysLeft30 <= 30);
+  if (rgNeedsStock && row.ezDomesticStock > 0) return { text: '이관', dot: '#4FB477', color: '#4FB477' };
+  if (row.ezDomesticStock < row.sales30d && row.sales30d > 0) return { text: '부족', dot: '#E58AA8', color: '#D95F8D' };
+  return { text: '안정', dot: '#C9D0D8', color: '#8A94A6' };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Row background                                                     */
+/* ------------------------------------------------------------------ */
+
+function rgRowBg(row: OptionRow): string | undefined {
+  if (row.unitStock === 0 || row.daysLeft30 === 0) return 'rgba(229,138,168,0.04)';
+  if (row.daysLeft30 !== null && row.daysLeft30 <= 30) return 'rgba(143,174,224,0.04)';
+  return undefined;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Shared styles                                                      */
+/* ------------------------------------------------------------------ */
+
+const cardStyle: React.CSSProperties = {
+  background: '#FFFFFF',
+  border: '1px solid #E1E5EA',
+  borderRadius: 12,
+  overflow: 'hidden',
+};
+
+const cardGrid = 'minmax(118px, 1fr) 76px 96px 78px';
+
+const cellBase: React.CSSProperties = {
+  whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+  fontSize: 14, lineHeight: '20px', fontWeight: 400,
+};
+
+const colHeader: React.CSSProperties = {
+  fontSize: 13, fontWeight: 500, color: '#8A94A6', textAlign: 'center',
 };
 
 /* ------------------------------------------------------------------ */
-/*  Depletion color                                                    */
+/*  Badge                                                              */
 /* ------------------------------------------------------------------ */
 
-function depletionColor(days: number | null): string {
-  if (days === null) return '#CDD2D8';
-  if (days === 0) return '#E8A0B4';
-  if (days <= 14) return '#E8A0B4';
-  if (days <= 30) return '#8FAEE0';
-  return '#CDD2D8';
+function Badge({ text, dot, color }: { text: string; dot: string; color: string }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+      <span style={{ width: 6, height: 6, borderRadius: '50%', background: dot, flexShrink: 0 }} />
+      <span style={{ fontSize: 13, color, fontWeight: 400 }}>{text}</span>
+    </span>
+  );
 }
 
 /* ------------------------------------------------------------------ */
-/*  Transfer label                                                     */
+/*  SummaryChip                                                        */
 /* ------------------------------------------------------------------ */
 
-function transferText(transferable: boolean): { text: string; color: string } {
-  return transferable
-    ? { text: '가능', color: '#86C9A8' }
-    : { text: '—', color: '#CDD2D8' };
+function SummaryChip({ label, value }: { label: string; value: number }) {
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 6,
+      height: 36, padding: '0 12px',
+      background: '#F4F6F8', border: '1px solid #E6E9EE', borderRadius: 8,
+      fontSize: 13, color: '#8A94A6', fontWeight: 500,
+    }}>
+      <span>{label}</span>
+      <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600, fontSize: 15, color: '#111827' }}>
+        {formatNumber(value)}
+      </span>
+    </span>
+  );
 }
 
 /* ------------------------------------------------------------------ */
-/*  InventoryTable — unified table, 1 SKU = 1 row                     */
+/*  InventoryTable                                                     */
 /* ------------------------------------------------------------------ */
 
 interface InventoryTableProps {
@@ -45,168 +114,277 @@ interface InventoryTableProps {
   onOrderClick?: () => void;
 }
 
-const cellBase: React.CSSProperties = {
-  whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-  fontSize: 13, lineHeight: '20px',
-};
-
-// 제품 | 옵션 | RG 재고 | 예상 소진 | 3PL 재고 | 이관 가능 | 상태 | 권장 액션
-const gridTemplate = 'minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,0.8fr) minmax(0,0.8fr) minmax(0,0.9fr)';
-
 export function InventoryTable({ rows, onInboundClick, onOrderClick }: InventoryTableProps) {
-  /* Sort: status priority → product name → daysLeft ASC (null last) */
-  const sorted = [...rows].sort((a, b) => {
-    const sp = (STATUS_PRIORITY[a.status] ?? 9) - (STATUS_PRIORITY[b.status] ?? 9);
-    if (sp !== 0) return sp;
-    if (a.product !== b.product) return a.product.localeCompare(b.product);
-    if (a.daysLeft30 === null && b.daysLeft30 === null) return 0;
-    if (a.daysLeft30 === null) return 1;
-    if (b.daysLeft30 === null) return -1;
-    return a.daysLeft30 - b.daysLeft30;
+  const [filter, setFilter] = useState<string>('전체');
+
+  const filtered = filter === '전체' ? rows : rows.filter(r => r.product === filter);
+  const sorted = [...filtered].sort((a, b) => {
+    const pa = PRODUCT_ORDER.indexOf(a.product);
+    const pb = PRODUCT_ORDER.indexOf(b.product);
+    if (pa !== pb) return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
+    return optionSortKey(a.option) - optionSortKey(b.option);
   });
 
+  const showProduct = filter === '전체';
+
   /* Totals */
-  const rgTotal = rows.reduce((s, r) => s + r.unitStock, 0);
+  const rgTotal = sorted.reduce((s, r) => s + r.unitStock, 0);
   const plSeen = new Set<string>();
   let plTotal = 0;
-  for (const r of rows) {
+  for (const r of sorted) {
     if (!plSeen.has(r.product)) { plSeen.add(r.product); plTotal += r.ezDomesticStock; }
   }
 
+  /* Transferable count */
+  const transferableCount = sorted.filter(r => r.transferable).length;
+
+  /* Judgment summary */
+  const criticalRow = sorted.find(r => r.unitStock === 0 || r.daysLeft30 === 0);
+  const warningRow = sorted.find(r => r.daysLeft30 !== null && r.daysLeft30 <= 30 && r.unitStock > 0);
+  const summaryRow = criticalRow ?? warningRow;
+
+  let summaryText = '';
+  let summaryBtnLabel = '';
+  let summaryBtnAction: 'inbound' | 'order' | null = null;
+
+  if (summaryRow) {
+    const prefix = showProduct
+      ? `${summaryRow.product} ${summaryRow.option}`
+      : summaryRow.option;
+
+    if (summaryRow.unitStock === 0 || summaryRow.daysLeft30 === 0) {
+      if (summaryRow.transferable) {
+        summaryText = `${prefix} RG ${formatNumber(summaryRow.unitStock)}개, 3PL ${formatNumber(summaryRow.ezDomesticStock)}개 → 이관 필요`;
+        summaryBtnLabel = '이관 요청 보기';
+        summaryBtnAction = 'inbound';
+      } else {
+        summaryText = `${prefix} RG ${formatNumber(summaryRow.unitStock)}개 → 발주 필요`;
+        summaryBtnLabel = '발주 등록';
+        summaryBtnAction = 'order';
+      }
+    } else {
+      if (summaryRow.transferable) {
+        summaryText = `${prefix} RG 소진 ${summaryRow.daysLeft30}일, 3PL ${formatNumber(summaryRow.ezDomesticStock)}개 → 이관 준비 필요`;
+        summaryBtnLabel = '이관 요청 보기';
+        summaryBtnAction = 'inbound';
+      } else {
+        summaryText = `${prefix} RG 소진 ${summaryRow.daysLeft30}일 → 발주 검토 필요`;
+        summaryBtnLabel = '발주 검토';
+        summaryBtnAction = 'order';
+      }
+    }
+  }
+
+  if (!summaryText && transferableCount > 0) {
+    summaryText = `3PL 이관 가능 품목 ${transferableCount}건`;
+    summaryBtnLabel = '이관 요청 보기';
+    summaryBtnAction = 'inbound';
+  }
+
   return (
-    <div style={{
-      border: '1px solid #CBD1D8', borderRadius: 12,
-      background: '#fff', overflow: 'hidden',
-    }}>
-      {/* Title */}
+    <div>
+      {/* ── Section header: title + product toggle ── */}
       <div style={{
-        padding: '14px 16px', borderBottom: '1px solid #E4E8EC',
-        display: 'flex', alignItems: 'center', gap: 8,
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        marginBottom: 16,
       }}>
-        <span style={{ fontSize: 15, fontWeight: 600, color: '#1A1D21' }}>재고 현황</span>
-      </div>
-
-      {/* Column headers */}
-      <div style={{
-        display: 'grid', gridTemplateColumns: gridTemplate,
-        gap: 8, padding: '8px 16px',
-        borderBottom: '1px solid #E4E8EC',
-      }}>
-        <div style={{ fontSize: 12, fontWeight: 500, color: '#9AA2AA' }}>제품</div>
-        <div style={{ fontSize: 12, fontWeight: 500, color: '#9AA2AA' }}>옵션</div>
-        <div style={{ fontSize: 12, fontWeight: 500, color: '#9AA2AA', textAlign: 'right' }}>RG 재고</div>
-        <div style={{ fontSize: 12, fontWeight: 500, color: '#9AA2AA', textAlign: 'right' }}>예상 소진</div>
-        <div style={{ fontSize: 12, fontWeight: 500, color: '#9AA2AA', textAlign: 'right' }}>3PL 재고</div>
-        <div style={{ fontSize: 12, fontWeight: 500, color: '#9AA2AA' }}>이관 가능</div>
-        <div style={{ fontSize: 12, fontWeight: 500, color: '#9AA2AA' }}>상태</div>
-        <div style={{ fontSize: 12, fontWeight: 500, color: '#9AA2AA' }}>권장 액션</div>
-      </div>
-
-      {/* Data rows — 1 SKU per row, fixed height */}
-      <div>
-        {sorted.map((row, i) => {
-          const statusCfg = SKU_STATUS_CONFIG[row.status] ?? SKU_STATUS_CONFIG.stable;
-          const tl = transferText(row.transferable);
-          const depText = row.daysLeft30 !== null ? `${row.daysLeft30}일` : '—';
-          const depColor = depletionColor(row.daysLeft30);
-
-          return (
-            <div
-              key={row.vendorItemId || `${row.product}-${row.option}`}
+        <span style={{ fontSize: 16, fontWeight: 600, color: '#111827' }}>재고 현황</span>
+        <div style={{
+          display: 'inline-flex', border: '1px solid #E1E5EA', borderRadius: 8, overflow: 'hidden',
+        }}>
+          {PRODUCT_FILTERS.map((p, idx) => (
+            <button
+              key={p}
+              onClick={() => setFilter(p)}
               style={{
-                display: 'grid', gridTemplateColumns: gridTemplate,
-                gap: 8, padding: '0 16px', alignItems: 'center',
-                borderBottom: i < sorted.length - 1 ? '1px solid #F2F4F7' : 'none',
-                height: 44,
+                height: 32, padding: '0 14px', fontSize: 13, fontWeight: 500,
+                background: filter === p ? '#1F2937' : '#fff',
+                color: filter === p ? '#fff' : '#6B7280',
+                border: 'none', cursor: 'pointer',
+                borderLeft: idx > 0 ? '1px solid #E1E5EA' : 'none',
               }}
             >
-              {/* 제품 — left */}
-              <div style={{ ...cellBase, fontWeight: 500, color: '#1A1D21' }}>
-                {row.product}
-              </div>
-
-              {/* 옵션 — left */}
-              <div style={{ ...cellBase, color: '#565D64' }}>
-                {row.option}
-              </div>
-
-              {/* RG 재고 — right */}
-              <div style={{ ...cellBase, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                {formatNumber(row.unitStock)}
-              </div>
-
-              {/* 예상 소진 — right */}
-              <div style={{ ...cellBase, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: depColor }}>
-                {depText}
-              </div>
-
-              {/* 3PL 재고 — right */}
-              <div style={{ ...cellBase, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                {formatNumber(row.ezDomesticStock)}
-              </div>
-
-              {/* 이관 가능 — left */}
-              <div style={{ ...cellBase, color: tl.color, fontWeight: 500 }}>
-                {tl.text}
-              </div>
-
-              {/* 상태 — left */}
-              <div style={{ ...cellBase }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: statusCfg.color, flexShrink: 0 }} />
-                  <span style={{ fontSize: 12, color: statusCfg.color }}>{statusCfg.text}</span>
-                </span>
-              </div>
-
-              {/* 권장 액션 — left */}
-              <div style={{ ...cellBase }}>
-                {row.actionLabel !== '—' ? (
-                  <button
-                    onClick={() => {
-                      if (row.actionLabel.includes('이관') && onInboundClick) {
-                        const qty = Math.max(0, Math.ceil(row.dailyAvg30 * 21) - row.unitStock);
-                        onInboundClick(row.product, qty);
-                      } else if (onOrderClick) {
-                        onOrderClick();
-                      }
-                    }}
-                    style={{
-                      height: 28, padding: '0 10px', fontSize: 12, fontWeight: 600,
-                      background: '#1A1D21', color: '#fff', border: 'none', borderRadius: 6,
-                      cursor: 'pointer', whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {row.actionLabel}
-                  </button>
-                ) : (
-                  <span style={{ color: '#CDD2D8' }}>—</span>
-                )}
-              </div>
-            </div>
-          );
-        })}
+              {p}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Footer — totals as secondary info */}
+      {/* ── Two independent cards side by side ── */}
       <div style={{
-        display: 'grid', gridTemplateColumns: gridTemplate,
-        gap: 8, padding: '0 16px',
-        borderTop: '1px solid #E4E8EC',
-        height: 40, alignItems: 'center',
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))',
+        gap: 16,
       }}>
-        <div style={{ fontSize: 12, color: '#9AA2AA' }}>합계</div>
-        <div />
-        <div style={{ fontSize: 12, color: '#9AA2AA', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-          {formatNumber(rgTotal)}
+
+        {/* ─── Card 1: RG 재고 ─── */}
+        <div style={cardStyle}>
+          {/* Card header */}
+          <div style={{
+            padding: '16px 20px',
+            borderBottom: '1px solid #E1E5EA',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          }}>
+            <div>
+              <span style={{ fontSize: 15, fontWeight: 600, color: '#111827' }}>RG 재고</span>
+              <span style={{ fontSize: 13, color: '#8A94A6', marginLeft: 8 }}>로켓그로스, 예상 소진 기준</span>
+            </div>
+            <SummaryChip label="합계" value={rgTotal} />
+          </div>
+
+          {/* Column headers */}
+          <div style={{
+            display: 'grid', gridTemplateColumns: cardGrid,
+            padding: '0 20px', alignItems: 'center', height: 42,
+            borderBottom: '1px solid #EEF1F4',
+          }}>
+            <div style={{ ...colHeader, textAlign: 'left' }}>옵션</div>
+            <div style={colHeader}>재고</div>
+            <div style={colHeader}>예상 소진</div>
+            <div style={colHeader}>상태</div>
+          </div>
+
+          {/* Data rows */}
+          {sorted.length === 0 && (
+            <div style={{ padding: '32px 20px', textAlign: 'center', fontSize: 14, color: '#C9D0D8' }}>
+              해당 제품이 없습니다
+            </div>
+          )}
+          {sorted.map((row, i) => {
+            const rg = rgStatus(row);
+            const depText = row.daysLeft30 !== null ? `${row.daysLeft30}일` : '—';
+            const depColor = row.daysLeft30 !== null
+              ? (row.daysLeft30 <= 14 ? '#D95F8D' : row.daysLeft30 <= 30 ? '#7A9FD4' : '#1F2937')
+              : '#C9D0D8';
+            const optionLabel = showProduct ? `${row.product} ${row.option}` : row.option;
+            const isNewProduct = showProduct && i > 0 && sorted[i - 1].product !== row.product;
+
+            return (
+              <div
+                key={`rg-${row.product}-${row.option}`}
+                style={{
+                  display: 'grid', gridTemplateColumns: cardGrid,
+                  padding: '0 20px', alignItems: 'center', height: 54,
+                  borderTop: i > 0 ? `1px solid ${isNewProduct ? '#E1E5EA' : '#EEF1F4'}` : 'none',
+                  background: rgRowBg(row),
+                }}
+              >
+                <div style={{ ...cellBase, color: '#1F2937', fontWeight: 500 }}>{optionLabel}</div>
+                <div style={{
+                  ...cellBase, textAlign: 'center', fontVariantNumeric: 'tabular-nums', fontWeight: 500,
+                  color: row.unitStock === 0 ? '#D95F8D' : '#111827',
+                }}>
+                  {formatNumber(row.unitStock)}
+                </div>
+                <div style={{
+                  ...cellBase, textAlign: 'center', fontVariantNumeric: 'tabular-nums', fontWeight: 500,
+                  color: depColor,
+                }}>
+                  {depText}
+                </div>
+                <div style={{ ...cellBase, textAlign: 'center' }}><Badge {...rg} /></div>
+              </div>
+            );
+          })}
         </div>
-        <div />
-        <div style={{ fontSize: 12, color: '#9AA2AA', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-          {formatNumber(plTotal)}
+
+        {/* ─── Card 2: 3PL 재고 ─── */}
+        <div style={cardStyle}>
+          {/* Card header */}
+          <div style={{
+            padding: '16px 20px',
+            borderBottom: '1px solid #E1E5EA',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          }}>
+            <div>
+              <span style={{ fontSize: 15, fontWeight: 600, color: '#111827' }}>3PL 재고</span>
+              <span style={{ fontSize: 13, color: '#8A94A6', marginLeft: 8 }}>국내 창고, 이관 가능 기준</span>
+            </div>
+            <SummaryChip label="합계" value={plTotal} />
+          </div>
+
+          {/* Column headers */}
+          <div style={{
+            display: 'grid', gridTemplateColumns: cardGrid,
+            padding: '0 20px', alignItems: 'center', height: 42,
+            borderBottom: '1px solid #EEF1F4',
+          }}>
+            <div style={{ ...colHeader, textAlign: 'left' }}>옵션</div>
+            <div style={colHeader}>재고</div>
+            <div style={colHeader}>이관 가능</div>
+            <div style={colHeader}>상태</div>
+          </div>
+
+          {/* Data rows */}
+          {sorted.length === 0 && (
+            <div style={{ padding: '32px 20px', textAlign: 'center', fontSize: 14, color: '#C9D0D8' }}>
+              해당 제품이 없습니다
+            </div>
+          )}
+          {sorted.map((row, i) => {
+            const pl = plStatus(row);
+            const tl = row.transferable
+              ? { text: '가능', color: '#4FB477' }
+              : { text: '—', color: '#C9D0D8' };
+            const optionLabel = showProduct ? `${row.product} ${row.option}` : row.option;
+            const isNewProduct = showProduct && i > 0 && sorted[i - 1].product !== row.product;
+            const bg = pl.text === '이관' ? 'rgba(79,180,119,0.04)' : undefined;
+
+            return (
+              <div
+                key={`pl-${row.product}-${row.option}`}
+                style={{
+                  display: 'grid', gridTemplateColumns: cardGrid,
+                  padding: '0 20px', alignItems: 'center', height: 54,
+                  borderTop: i > 0 ? `1px solid ${isNewProduct ? '#E1E5EA' : '#EEF1F4'}` : 'none',
+                  background: bg,
+                }}
+              >
+                <div style={{ ...cellBase, color: '#1F2937', fontWeight: 500 }}>{optionLabel}</div>
+                <div style={{
+                  ...cellBase, textAlign: 'center', fontVariantNumeric: 'tabular-nums', fontWeight: 500,
+                  color: '#111827',
+                }}>
+                  {formatNumber(row.ezDomesticStock)}
+                </div>
+                <div style={{ ...cellBase, textAlign: 'center', fontWeight: 500, color: tl.color }}>{tl.text}</div>
+                <div style={{ ...cellBase, textAlign: 'center' }}><Badge {...pl} /></div>
+              </div>
+            );
+          })}
         </div>
-        <div />
-        <div />
-        <div />
       </div>
+
+      {/* ── Judgment summary (separate card) ── */}
+      {summaryText && (
+        <div style={{
+          ...cardStyle,
+          marginTop: 16,
+          padding: '14px 20px',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+        }}>
+          <span style={{ fontSize: 14, color: '#4B5563', lineHeight: '22px' }}>{summaryText}</span>
+          {summaryBtnAction && (
+            <button
+              onClick={() => {
+                if (summaryBtnAction === 'inbound' && onInboundClick && summaryRow) {
+                  const qty = Math.max(0, Math.ceil(summaryRow.dailyAvg30 * 21) - summaryRow.unitStock);
+                  onInboundClick(summaryRow.product, qty);
+                } else if (onOrderClick) {
+                  onOrderClick();
+                }
+              }}
+              style={{
+                height: 32, padding: '0 14px', fontSize: 13, fontWeight: 500,
+                background: '#F4F6F8', color: '#374151', border: '1px solid #E1E5EA', borderRadius: 8,
+                cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
+              }}
+            >
+              {summaryBtnLabel}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

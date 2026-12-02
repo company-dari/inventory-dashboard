@@ -1,0 +1,280 @@
+[
+  {
+    "id": "b5dec1bd-cee8-4c78-8ecc-cc837cfff4ec",
+    "key": "auth_config",
+    "value": {
+      "admin_email": "zoey@cosduck.com",
+      "password_hash": "$2b$12$6FKzmFsShEhNqHbg7rISJuELP9GttAg.a0xiE/xPifFBFi5QsTXQy",
+      "session_version": 1,
+      "setup_completed": true
+    },
+    "updated_by": "system",
+    "updated_at": "2026-09-03T01:24:14.391203+00:00"
+  },
+  {
+    "id": "c35cbf64-06dc-484c-ba30-43a55975f63e",
+    "key": "payment_schedule",
+    "value": {
+      "day_of_month": 15,
+      "holiday_rule": "before"
+    },
+    "updated_by": null,
+    "updated_at": "2026-09-03T04:06:54.066504+00:00"
+  },
+  {
+    "id": "277d7e67-496f-4575-929e-d47e402fb2ad",
+    "key": "consent_advertising",
+    "value": {
+      "body": "본 광고는 업체로부터 제품/대가를 제공받아 작성되었으며, 공정거래위원회의 추천·보증 등에 관한 표시·광고 심사지침에 따라 광고임을 표시합니다.",
+      "title": "광고 표시 동의서"
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:19.275319+00:00"
+  },
+  {
+    "id": "cdeccddf-8013-44ce-aceb-daae0e7dcd72",
+    "key": "dlv:bac08adb-b772-47ff-9a42-629e737ce735:edit",
+    "value": {
+      "memo": null,
+      "status": "approved",
+      "version": 2,
+      "link_url": "https://drive.google.com/file/d/1alnJZIrLX6Trbg2skl_JzbAKpqiccV0h/view?usp=sharing",
+      "received_at": "2026-09-08T15:00:00.000Z",
+      "revision_note": null
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-10T06:32:00.871672+00:00"
+  },
+  {
+    "id": "756412c4-e04b-4a7f-97fa-5c241bf3170b",
+    "key": "dlv:bac08adb-b772-47ff-9a42-629e737ce735:draft",
+    "value": {
+      "memo": null,
+      "status": "revision_requested",
+      "history": [
+        {
+          "memo": null,
+          "status": "approved",
+          "version": 2,
+          "link_url": null,
+          "received_at": "2026-09-09T15:00:00.000Z",
+          "revision_note": null
+        }
+      ],
+      "version": 3,
+      "link_url": "https://docs.google.com/document/d/1ihB1Fnpmwvl286DkRXFZXwvO5eKBDztaaxuwoQzzwys/edit?tab=t.guhvxfi9hj7d",
+      "asset_type": "external_link",
+      "received_at": "2026-09-03T15:00:00.000Z",
+      "revision_note": "쿠팡 추천템으로 진행",
+      "review_category": "자막 수정 필요"
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-10T08:47:40.444384+00:00"
+  },
+  {
+    "id": "5e7b146c-0b4b-42a1-b4f7-30cccc1d320b",
+    "key": "dlv:13a9f596-bc35-4dbb-8350-0ae778ab00eb:draft",
+    "value": {
+      "memo": "ㅁㄴㄴㅁㅇ",
+      "status": "approved",
+      "version": 1,
+      "link_url": "https://docs.google.com/document/d/1ihB1Fnpmwvl286DkRXFZXwvO5eKBDztaaxuwoQzzwys/edit?tab=t.guhvxfi9hj7d",
+      "asset_type": "external_link",
+      "received_at": "2026-09-09T15:00:00.000Z",
+      "revision_note": null,
+      "review_category": null
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-10T11:17:53.119072+00:00"
+  },
+  {
+    "id": "f61f93a6-b982-4fbf-a10f-da678ec14bda",
+    "key": "dlv:13a9f596-bc35-4dbb-8350-0ae778ab00eb:edit",
+    "value": {
+      "memo": "ㅁㄴㅇㅁㄴ",
+      "status": "approved",
+      "version": 1,
+      "link_url": "https://docs.google.com/document/d/1ihB1Fnpmwvl286DkRXFZXwvO5eKBDztaaxuwoQzzwys/edit?tab=t.guhvxfi9hj7d",
+      "asset_type": "external_link",
+      "received_at": "2026-09-09T15:00:00.000Z",
+      "revision_note": null,
+      "review_category": null
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-10T11:18:15.998175+00:00"
+  },
+  {
+    "id": "a54405fc-967f-4102-ad57-ce1a37ff2d69",
+    "key": "dlv:13a9f596-bc35-4dbb-8350-0ae778ab00eb:upload",
+    "value": {
+      "memo": null,
+      "status": "approved",
+      "version": 1,
+      "link_url": "https://www.instagram.com/p/DdGChZuyzww/",
+      "asset_type": "external_link",
+      "received_at": "2026-09-10T05:00:00.000Z",
+      "revision_note": null,
+      "review_category": null
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-10T11:32:32.726365+00:00"
+  },
+  {
+    "id": "06b8ce1d-b6c8-421b-b2e2-567ba5d033aa",
+    "key": "dlv:f48cd665-1f93-4bcf-be12-0b0e1500df81:draft",
+    "value": {
+      "memo": null,
+      "status": "revision_requested",
+      "version": 1,
+      "link_url": "https://docs.google.com/document/d/19rSUrGm2fWZAeCjL9XgjWb2-NzZN3dCCcbGndxjm2Aw/edit?tab=t.guhvxfi9hj7d",
+      "asset_type": "external_link",
+      "received_at": "2026-09-12T15:00:00.000Z",
+      "revision_note": "-",
+      "review_category": null
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-14T01:23:43.175471+00:00"
+  },
+  {
+    "id": "a2d7b5c4-e9dc-43c7-b6c2-d5d70876d35a",
+    "key": "consent_secondary_use",
+    "value": {
+      "body": "촬영된 콘텐츠(사진, 영상, 텍스트 등)를 브랜드 자사몰, SNS, 광고 소재 등 마케팅 목적으로 2차 활용하는 것에 동의합니다.",
+      "title": "2차 활용 동의서"
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:19.521643+00:00"
+  },
+  {
+    "id": "520a99f3-1d13-4e8a-ba92-67157b7ab108",
+    "key": "consent_privacy",
+    "value": {
+      "body": "",
+      "title": "개인정보 수집 및 이용 동의"
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:20.20737+00:00"
+  },
+  {
+    "id": "39623103-665b-4f0c-ba15-61de4e059d42",
+    "key": "consent_progress_conditions",
+    "value": {
+      "conditions": []
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:20.858372+00:00"
+  },
+  {
+    "id": "8a824159-075e-46a7-bb66-de50e013530c",
+    "key": "tax_rates",
+    "value": {
+      "vat": 10,
+      "tax_invoice": 0,
+      "business_income": 3.3,
+      "tax_exempt_invoice": 0,
+      "simplified_business": 0
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:21.520554+00:00"
+  },
+  {
+    "id": "05dc7d21-a16d-462d-9115-fd0961f8fee1",
+    "key": "default_budget",
+    "value": {
+      "monthly": 0
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:22.158818+00:00"
+  },
+  {
+    "id": "63ff1693-e1f3-4aa1-98ea-59c75468f063",
+    "key": "annual_budget",
+    "value": {
+      "amount": 0
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:22.760126+00:00"
+  },
+  {
+    "id": "c9a23f53-eaa8-4cb6-9c45-f5a0459a3829",
+    "key": "settlement_guidance",
+    "value": {
+      "input_notice": "- 주민등록번호는 13자리, 사업자등록번호는 10자리 숫자만 입력\n- 사업소득 선택 시 실명, 세금계산서/간이사업자 선택 시 사업자명 필수\n- 간이사업자(면세사업자)는 부가세가 발생하지 않습니다\n- 하이픈(-), 공백, 특수문자는 자동으로 제거됩니다\n- 제출 후 수정이 어려우니 신중히 입력해주세요",
+      "settlement_notice": "정산은 매월 가까운 15일에 진행되며, 사업자인 경우 별도로\n세금계산서 발행 안내를 드리고 있습니다. (휴일인 경우 전일 진행)"
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:23.422126+00:00"
+  },
+  {
+    "id": "f2fae6ed-2166-40a9-b2ba-f9e038460c4a",
+    "key": "influencer_products",
+    "value": {
+      "products": [
+        {
+          "name": "클렌징밤",
+          "unit_cost": 16900
+        },
+        {
+          "name": "클렌징폼",
+          "unit_cost": 14900
+        },
+        {
+          "name": "세럼",
+          "unit_cost": 15900
+        },
+        {
+          "name": "",
+          "unit_cost": 0
+        }
+      ]
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:23.674024+00:00"
+  },
+  {
+    "id": "9c77b274-c180-408a-a97e-0aba926ec1de",
+    "key": "influencer_product_sets",
+    "value": {
+      "sets": [
+        {
+          "name": "희다 3종 세트",
+          "items": [
+            {
+              "product": "클렌징밤",
+              "quantity": 1
+            },
+            {
+              "product": "클렌징폼",
+              "quantity": 1
+            },
+            {
+              "product": "세럼",
+              "quantity": 1
+            },
+            {
+              "product": "",
+              "quantity": 1
+            }
+          ]
+        }
+      ]
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:23.910027+00:00"
+  },
+  {
+    "id": "072155b2-144f-4aa7-8601-117ed5fc11b6",
+    "key": "company_info",
+    "value": {
+      "name": "(주) 마야크루",
+      "email": "zoey@cosduck.com",
+      "address": "서울특별시 마포구 와우산로 121,3층(서교동)",
+      "biz_reg": "875-81-00475",
+      "biz_item": "광고대행업",
+      "biz_type": "서비스",
+      "representative": "오준호"
+    },
+    "updated_by": "admin",
+    "updated_at": "2026-09-04T02:07:24.155021+00:00"
+  }
+]

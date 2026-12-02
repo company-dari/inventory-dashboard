@@ -85,7 +85,7 @@ export const spacing = {
   cardPadding: 24,  // card inner padding
   tableCellPx: 20,  // table cell horizontal padding
   tableCellPy: 0,   // will be controlled by row height
-  tableRowH: 44,    // fixed row height
+  tableRowH: 46,    // fixed row height
 } as const;
 
 /* ── Radii ────────────────────────────────────────────── */

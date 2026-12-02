@@ -45,7 +45,14 @@ export async function GET() {
       .single(),
     supabaseAdmin
       .from('inf_campaigns')
-      .select('*, inf_participants(*)')
+      .select(`*, inf_participants(
+        id, status, is_archived, consent_status, consent_token_expires_at, created_at,
+        fee, product_cost, collab_type, campaign_id, published_url, settlement_status,
+        uploaded_at, confirmed_upload_date, planned_upload_date, confirmed_draft_date,
+        planned_draft_date, confirmed_edit_date, planned_edit_date, draft_received_at,
+        edit_received_at, planned_payment_date, channel, name, display_name,
+        publish_deadline, settlement_token, product
+      )`)
       .in('status', ['active', 'preparing'])
       .order('created_at', { ascending: false }),
     // Monthly paid settlements (by paid_date)
@@ -106,24 +113,16 @@ export async function GET() {
     },
   );
 
-  const totalParticipants = allActiveParts.length;
-  const pendingConsent = allActiveParts.filter(
-    (p) => p.consent_status === 'not_sent' || p.consent_status === 'sent',
-  ).length;
+  // ─── KST dates (checklist + single-pass) ───
+  const kstNow = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const todayStr = kstNow.toISOString().slice(0, 10);
+  const kstThreshold = new Date(kstNow.getTime() + 3 * 86400000);
+  const dueThreshold = kstThreshold.toISOString().slice(0, 10);
 
-  // pendingSettlement: inf_settlements 기반 (source of truth)
-  const pendingSettlement = (waitingSettlements ?? []).length;
+  const effectiveDate = (p: Record<string, unknown>, confirmed: string, planned: string) =>
+    (p[confirmed] as string | null) || (p[planned] as string | null);
 
-  // 계약 총액 (세전) — active/preparing 캠페인 참여자 기준
-  const monthlyParts = allActiveParts.filter(
-    (p) => (p.created_at as string) >= monthStart,
-  );
-  const annualParts = allActiveParts.filter(
-    (p) => (p.created_at as string) >= yearStart,
-  );
-
-  // [FIX] 고료 집계: 유가 캠페인(fixed_fee, fixed_fee_rs) 참여자만
-  // 캠페인별 collab_type 맵 생성
+  // 캠페인별 collab_type 맵
   const campaignCollabMap: Record<string, string> = {};
   for (const c of campaignsRaw ?? []) {
     campaignCollabMap[c.id as string] = (c.collab_type as string) || 'free_seeding';
@@ -133,20 +132,85 @@ export async function GET() {
     return ct === 'fixed_fee' || ct === 'fixed_fee_rs';
   };
 
-  const monthlyContractProductCost = monthlyParts.reduce(
-    (sum, r) => sum + (Number(r.product_cost) || 0), 0,
-  );
-  const monthlyContractFee = monthlyParts
-    .filter(isPaidCampaign)
-    .reduce((sum, r) => sum + (Number(r.fee) || 0), 0);
-  const monthlyContractTotal = monthlyContractProductCost + monthlyContractFee;
+  // pendingSettlement: inf_settlements 기반 (source of truth)
+  const pendingSettlement = (waitingSettlements ?? []).length;
 
-  const annualContractProductCost = annualParts.reduce(
-    (sum, r) => sum + (Number(r.product_cost) || 0), 0,
-  );
-  const annualContractFee = annualParts
-    .filter(isPaidCampaign)
-    .reduce((sum, r) => sum + (Number(r.fee) || 0), 0);
+  // ─── Single-pass computation over allActiveParts ───
+  let pendingConsent = 0;
+  let monthlyContractProductCost = 0;
+  let monthlyContractFee = 0;
+  let annualContractProductCost = 0;
+  let annualContractFee = 0;
+  let monthlyConfirmedFee = 0;
+  let annualConfirmedFee = 0;
+  const productExecutionEntries: { product: unknown; fee: number }[] = [];
+  let uploadOverdue = 0;
+  let draftOverdue = 0;
+  let editOverdue = 0;
+  let uploadToday = 0;
+  let draftToday = 0;
+  let editToday = 0;
+  let consentExpiring = 0;
+
+  for (const p of allActiveParts) {
+    if (p.consent_status === 'not_sent' || p.consent_status === 'sent') {
+      pendingConsent++;
+    }
+
+    const createdAt = p.created_at as string;
+    const fee = Number(p.fee) || 0;
+    const productCost = Number(p.product_cost) || 0;
+    const paid = isPaidCampaign(p);
+
+    if (createdAt >= monthStart) {
+      monthlyContractProductCost += productCost;
+      if (paid) {
+        monthlyContractFee += fee;
+        if (p.published_url && p.settlement_status !== 'paid') {
+          monthlyConfirmedFee += fee;
+        }
+      }
+    }
+
+    if (createdAt >= yearStart) {
+      annualContractProductCost += productCost;
+      if (paid) {
+        annualContractFee += fee;
+        if (p.published_url && p.settlement_status !== 'paid') {
+          annualConfirmedFee += fee;
+        }
+        productExecutionEntries.push({ product: p.product, fee });
+      }
+    }
+
+    const uploadDate = effectiveDate(p, 'confirmed_upload_date', 'planned_upload_date');
+    const draftDate = effectiveDate(p, 'confirmed_draft_date', 'planned_draft_date');
+    const editDate = effectiveDate(p, 'confirmed_edit_date', 'planned_edit_date');
+
+    if (uploadDate) {
+      if (uploadDate < todayStr && !p.uploaded_at) uploadOverdue++;
+      if (uploadDate === todayStr && !p.uploaded_at) uploadToday++;
+    }
+    if (draftDate) {
+      if (draftDate < todayStr && !p.draft_received_at) draftOverdue++;
+      if (draftDate === todayStr && !p.draft_received_at) draftToday++;
+    }
+    if (editDate) {
+      if (editDate < todayStr && !p.edit_received_at) editOverdue++;
+      if (editDate === todayStr && !p.edit_received_at) editToday++;
+    }
+
+    if (p.consent_status !== 'agreed' && p.consent_status !== 'expired') {
+      const exp = p.consent_token_expires_at as string | null;
+      if (exp) {
+        const expDate = exp.slice(0, 10);
+        if (expDate >= todayStr && expDate <= dueThreshold) consentExpiring++;
+      }
+    }
+  }
+
+  const totalParticipants = allActiveParts.length;
+  const monthlyContractTotal = monthlyContractProductCost + monthlyContractFee;
   const annualContractTotal = annualContractProductCost + annualContractFee;
 
   // ─── [FIX] 예산: E-5 로직 (monthly budget fallback) ───
@@ -158,28 +222,7 @@ export async function GET() {
 
   const annualBudget = (annualBudgetSetting?.value as Record<string, number>)?.amount ?? 0;
 
-  // 배정 예정 (업로드 확인 완료 + 미지급, 세전, 유가만)
-  const monthlyConfirmedFee = monthlyParts
-    .filter(isPaidCampaign)
-    .reduce((sum, r) => (r.published_url && r.settlement_status !== 'paid')
-      ? sum + (Number(r.fee) || 0) : sum, 0);
-  const annualConfirmedFee = annualParts
-    .filter(isPaidCampaign)
-    .reduce((sum, r) => (r.published_url && r.settlement_status !== 'paid')
-      ? sum + (Number(r.fee) || 0) : sum, 0);
-
-  // ─── [FIX] Product execution: fee=0 제외, 유가만 (metrics.ts) ───
-  const productExecution = calcProductExecution(
-    annualParts
-      .filter(isPaidCampaign)
-      .map(p => ({ product: p.product, fee: Number(p.fee) || 0 })),
-  );
-
-  // ─── KST dates (used by campaign summaries + checklist) ───
-  const kstNow = new Date(now.getTime() + 9 * 60 * 60 * 1000);
-  const todayStr = kstNow.toISOString().slice(0, 10);
-  const kstThreshold = new Date(kstNow.getTime() + 3 * 86400000);
-  const dueThreshold = kstThreshold.toISOString().slice(0, 10);
+  const productExecution = calcProductExecution(productExecutionEntries);
 
   // ─── Campaign summaries (보관 제외) ───
   const campaigns: DashboardCampaignSummary[] = (campaignsRaw ?? []).filter((c: Record<string, unknown>) => !c.is_archived).map((c: Record<string, unknown>) => {
@@ -248,41 +291,6 @@ export async function GET() {
   const totalWaitingCount = pendingSettlement + (pendingDocsParticipants ?? []).length;
 
   // ─── Today's Checklist ───
-  const effectiveDate = (p: Record<string, unknown>, confirmed: string, planned: string) =>
-    (p[confirmed] as string | null) || (p[planned] as string | null);
-
-  const uploadOverdue = allActiveParts.filter(p => {
-    const d = effectiveDate(p, 'confirmed_upload_date', 'planned_upload_date');
-    return d && d < todayStr && !p.uploaded_at;
-  }).length;
-  const draftOverdue = allActiveParts.filter(p => {
-    const d = effectiveDate(p, 'confirmed_draft_date', 'planned_draft_date');
-    return d && d < todayStr && !p.draft_received_at;
-  }).length;
-  const editOverdue = allActiveParts.filter(p => {
-    const d = effectiveDate(p, 'confirmed_edit_date', 'planned_edit_date');
-    return d && d < todayStr && !p.edit_received_at;
-  }).length;
-  const uploadToday = allActiveParts.filter(p => {
-    const d = effectiveDate(p, 'confirmed_upload_date', 'planned_upload_date');
-    return d && d === todayStr && !p.uploaded_at;
-  }).length;
-  const draftToday = allActiveParts.filter(p => {
-    const d = effectiveDate(p, 'confirmed_draft_date', 'planned_draft_date');
-    return d && d === todayStr && !p.draft_received_at;
-  }).length;
-  const editToday = allActiveParts.filter(p => {
-    const d = effectiveDate(p, 'confirmed_edit_date', 'planned_edit_date');
-    return d && d === todayStr && !p.edit_received_at;
-  }).length;
-  const consentExpiring = allActiveParts.filter(p => {
-    if (p.consent_status === 'agreed' || p.consent_status === 'expired') return false;
-    const exp = p.consent_token_expires_at as string | null;
-    if (!exp) return false;
-    const expDate = (exp as string).slice(0, 10);
-    return expDate >= todayStr && expDate <= dueThreshold;
-  }).length;
-
   const overdueInfoCount = (pendingDocsParticipants ?? []).filter(p => {
     if (!p.settlement_token_expires_at) return false;
     const sentAt = new Date(p.settlement_token_expires_at).getTime() - 14 * 86400000;

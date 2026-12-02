@@ -14,13 +14,25 @@ export async function GET(
   const { token } = await params;
 
   // 1. Look up participant by settlement_token
-  const { data: participant, error } = await supabaseAdmin
+  const BASE_COLS =
+    'id, name, display_name, fee, channel, post_type, post_count, settlement_status, settlement_token_expires_at, campaign_id, published_url, planned_upload_date, planned_payment_date';
+
+  let { data: participant, error } = await supabaseAdmin
     .from('inf_participants')
-    .select(
-      'id, name, display_name, fee, channel, post_type, post_count, settlement_status, settlement_token_expires_at, campaign_id, published_url, planned_upload_date, planned_payment_date',
-    )
+    .select(`${BASE_COLS}, biz_reg_file_path, bank_book_file_path`)
     .eq('settlement_token', token)
     .single();
+
+  // Fallback if doc columns don't exist yet
+  if (error?.message?.includes('does not exist')) {
+    const fallback = await supabaseAdmin
+      .from('inf_participants')
+      .select(BASE_COLS)
+      .eq('settlement_token', token)
+      .single();
+    participant = fallback.data as typeof participant;
+    error = fallback.error;
+  }
 
   // 2. Not found
   if (error || !participant) {
@@ -137,7 +149,26 @@ export async function GET(
     paymentDateStr = formatPaymentDate(paymentDate);
   }
 
-  // 10. Return settlement page data
+  // 10. Check existing docs in Storage (DB 칼럼 불필요)
+  let existingDocs: { biz_reg_file_path: string | null; bank_book_file_path: string | null } = {
+    biz_reg_file_path: null,
+    bank_book_file_path: null,
+  };
+  try {
+    const { data: docFiles } = await supabaseAdmin.storage
+      .from('settlement-docs')
+      .list(participant.id, { limit: 20 });
+    if (docFiles && docFiles.length > 0) {
+      const bizReg = docFiles.find(f => f.name.startsWith('biz_reg_cert'));
+      const bankBook = docFiles.find(f => f.name.startsWith('bank_book_copy'));
+      existingDocs = {
+        biz_reg_file_path: bizReg ? `${participant.id}/${bizReg.name}` : null,
+        bank_book_file_path: bankBook ? `${participant.id}/${bankBook.name}` : null,
+      };
+    }
+  } catch { /* folder may not exist */ }
+
+  // 11. Return settlement page data
   return NextResponse.json({
     status: 'valid',
     campaign_name: campaign?.name ?? '',
@@ -151,6 +182,7 @@ export async function GET(
     tax_rates: taxRates,
     guidance,
     company_info: companyInfo,
+    existing_docs: existingDocs,
   });
 }
 
@@ -209,7 +241,83 @@ export async function POST(
   const grossAmount = participant.fee;
   const tax = calcTaxBreakdown(grossAmount, taxType);
 
-  // 4. Build participant update — encrypt PII
+  // 4. Create/update settlement record FIRST (before participant status change)
+  const { data: existingSettlement } = await supabaseAdmin
+    .from('inf_settlements')
+    .select('id')
+    .eq('participant_id', participant.id)
+    .single();
+
+  const settlementData: Record<string, unknown> = {
+    gross_amount: grossAmount,
+    tax_type: taxType,
+    tax_rate: tax.totalTax > 0 ? (taxType === 'business_income' ? 3.3 : 0) : 0,
+    tax_amount: tax.totalTax,
+    income_tax_amount: tax.incomeTax,
+    local_tax_amount: tax.localTax,
+    net_amount: tax.netAmount,
+  };
+
+  if (existingSettlement) {
+    let { error: updateSettErr } = await supabaseAdmin
+      .from('inf_settlements')
+      .update(settlementData)
+      .eq('id', existingSettlement.id);
+    // Fallback if tax_type check constraint rejects the value
+    if (updateSettErr?.message?.includes('tax_type_check')) {
+      const originalType = settlementData.tax_type as string;
+      settlementData.tax_type = 'simplified_business';
+      settlementData.memo = JSON.stringify({ _original_tax_type: originalType });
+      const retry = await supabaseAdmin
+        .from('inf_settlements')
+        .update(settlementData)
+        .eq('id', existingSettlement.id);
+      updateSettErr = retry.error;
+    }
+    if (updateSettErr) {
+      return NextResponse.json({ error: updateSettErr.message }, { status: 500 });
+    }
+  } else {
+    const settlementInsert: Record<string, unknown> = {
+      participant_id: participant.id,
+      ...settlementData,
+      payment_status: 'waiting',
+      upload_link: null,
+    };
+
+    let settlementResult = await supabaseAdmin
+      .from('inf_settlements')
+      .insert(settlementInsert);
+
+    // Fallback if income_tax_amount/local_tax_amount columns don't exist yet
+    if (settlementResult.error?.message?.includes('column')) {
+      delete settlementInsert.income_tax_amount;
+      delete settlementInsert.local_tax_amount;
+      settlementResult = await supabaseAdmin
+        .from('inf_settlements')
+        .insert(settlementInsert);
+    }
+
+    // Fallback if tax_type check constraint rejects the value (e.g. tax_exempt_invoice)
+    if (settlementResult.error?.message?.includes('tax_type_check')) {
+      const originalType = settlementInsert.tax_type as string;
+      // Map to closest accepted type; store original in memo
+      settlementInsert.tax_type = 'simplified_business';
+      settlementInsert.memo = JSON.stringify({ _original_tax_type: originalType });
+      settlementResult = await supabaseAdmin
+        .from('inf_settlements')
+        .insert(settlementInsert);
+    }
+
+    if (settlementResult.error) {
+      return NextResponse.json(
+        { error: settlementResult.error.message },
+        { status: 500 },
+      );
+    }
+  }
+
+  // 5. Settlement record confirmed — now update participant with PII + status
   const updates: Record<string, unknown> = {
     bank_name: body.bank_name || null,
     bank_holder: body.bank_holder || null,
@@ -248,69 +356,7 @@ export async function POST(
     return NextResponse.json({ error: updateResult.error.message }, { status: 500 });
   }
 
-  // 5. Check existing settlement (idempotent — unique constraint)
-  const { data: existingSettlement } = await supabaseAdmin
-    .from('inf_settlements')
-    .select('id')
-    .eq('participant_id', participant.id)
-    .single();
-
-  if (existingSettlement) {
-    // Already has settlement — update instead of insert
-    const { error: updateSettErr } = await supabaseAdmin
-      .from('inf_settlements')
-      .update({
-        gross_amount: grossAmount,
-        tax_type: taxType,
-        tax_rate: tax.totalTax > 0 ? (taxType === 'business_income' ? 3.3 : 0) : 0,
-        tax_amount: tax.totalTax,
-        income_tax_amount: tax.incomeTax,
-        local_tax_amount: tax.localTax,
-        net_amount: tax.netAmount,
-      })
-      .eq('id', existingSettlement.id);
-
-    if (updateSettErr) {
-      return NextResponse.json({ error: updateSettErr.message }, { status: 500 });
-    }
-    return NextResponse.json({ success: true });
-  }
-
-  // 6. Create settlement record in inf_settlements
-  const settlementInsert: Record<string, unknown> = {
-    participant_id: participant.id,
-    gross_amount: grossAmount,
-    tax_type: taxType,
-    tax_rate: tax.totalTax > 0 ? (taxType === 'business_income' ? 3.3 : 0) : 0,
-    tax_amount: tax.totalTax,
-    income_tax_amount: tax.incomeTax,
-    local_tax_amount: tax.localTax,
-    net_amount: tax.netAmount,
-    payment_status: 'waiting',
-    upload_link: null,
-  };
-
-  let settlementResult = await supabaseAdmin
-    .from('inf_settlements')
-    .insert(settlementInsert);
-
-  // Fallback if income_tax_amount/local_tax_amount columns don't exist yet
-  if (settlementResult.error?.message?.includes('column')) {
-    delete settlementInsert.income_tax_amount;
-    delete settlementInsert.local_tax_amount;
-    settlementResult = await supabaseAdmin
-      .from('inf_settlements')
-      .insert(settlementInsert);
-  }
-
-  if (settlementResult.error) {
-    return NextResponse.json(
-      { error: settlementResult.error.message },
-      { status: 500 },
-    );
-  }
-
-  // 7. Return success
+  // 6. Return success
   return NextResponse.json({ success: true });
 }
 
@@ -353,7 +399,12 @@ export async function PUT(
 
   // 3. Upload to Supabase Storage
   const ext = file.name.split('.').pop() ?? 'jpg';
-  const fileName = docType === 'identity_doc' ? 'identity_doc' : 'biz_reg_cert';
+  const fileNameMap: Record<string, string> = {
+    identity_doc: 'identity_doc',
+    biz_reg_cert: 'biz_reg_cert',
+    bank_book_copy: 'bank_book_copy',
+  };
+  const fileName = fileNameMap[docType] || 'biz_reg_cert';
   const storagePath = `${participant.id}/${fileName}.${ext}`;
 
   const buffer = Buffer.from(await file.arrayBuffer());
@@ -386,7 +437,12 @@ export async function PUT(
   }
 
   // 4. Save file path to participant record
-  const pathColumn = docType === 'identity_doc' ? 'identity_doc_file_path' : 'biz_reg_file_path';
+  const pathColumnMap: Record<string, string> = {
+    identity_doc: 'identity_doc_file_path',
+    biz_reg_cert: 'biz_reg_file_path',
+    bank_book_copy: 'bank_book_file_path',
+  };
+  const pathColumn = pathColumnMap[docType] || 'biz_reg_file_path';
   const { error: updateError } = await supabaseAdmin
     .from('inf_participants')
     .update({ [pathColumn]: storagePath })

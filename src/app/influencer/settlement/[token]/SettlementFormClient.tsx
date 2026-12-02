@@ -11,6 +11,8 @@ interface CompanyInfo {
   biz_type?: string;
   biz_item?: string;
   email?: string;
+  tax_invoice_email?: string;
+  biz_reg_download_url?: string;
 }
 
 interface SettlementPageData {
@@ -29,6 +31,10 @@ interface SettlementPageData {
     settlement_notice: string;
   };
   company_info?: CompanyInfo | null;
+  existing_docs?: {
+    biz_reg_file_path?: string | null;
+    bank_book_file_path?: string | null;
+  } | null;
   // already_submitted fields
   bank_name?: string;
   bank_holder?: string;
@@ -143,10 +149,16 @@ export default function SettlementFormClient({ token }: { token: string }) {
   // File upload state — P0-3
   const [bizRegFile, setBizRegFile] = useState<File | null>(null);
   const [identityFile, setIdentityFile] = useState<File | null>(null);
+  const [bankBookFile, setBankBookFile] = useState<File | null>(null);
   const [fileUploading, setFileUploading] = useState(false);
   const [fileUploaded, setFileUploaded] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const identityFileInputRef = useRef<HTMLInputElement>(null);
+  const bankBookFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Existing uploaded docs (fetched from server for tax_invoice)
+  const [existingBizRegPath, setExistingBizRegPath] = useState<string | null>(null);
+  const [existingBankBookPath, setExistingBankBookPath] = useState<string | null>(null);
 
   // Toast state for copy feedback
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -197,6 +209,10 @@ export default function SettlementFormClient({ token }: { token: string }) {
         } else {
           setData(d);
           setPageStatus('valid');
+          if (d.existing_docs) {
+            setExistingBizRegPath(d.existing_docs.biz_reg_file_path ?? null);
+            setExistingBankBookPath(d.existing_docs.bank_book_file_path ?? null);
+          }
         }
       })
       .catch(() => {
@@ -226,7 +242,9 @@ export default function SettlementFormClient({ token }: { token: string }) {
     setBizRegError(null);
     setSsnShowRaw(false);
     setBizRegFile(null);
+    setBankBookFile(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    if (bankBookFileInputRef.current) bankBookFileInputRef.current.value = '';
     setTaxType(newTab);
     setPendingTab(null);
   };
@@ -249,6 +267,11 @@ export default function SettlementFormClient({ token }: { token: string }) {
     if (taxType === 'tax_invoice' || taxType === 'tax_exempt_invoice' || taxType === 'simplified_business') {
       if (!businessName.trim() || !businessReg.trim()) return false;
       if (businessReg.length !== 10) return false;
+    }
+    // 사업자 유형: 사업자등록증 + 통장 사본 필수
+    if (taxType === 'tax_invoice' || taxType === 'tax_exempt_invoice' || taxType === 'simplified_business') {
+      if (!bizRegFile && !existingBizRegPath) return false;
+      if (!bankBookFile && !existingBankBookPath) return false;
     }
     if (!bankName || !bankAccount.trim() || !bankHolder.trim()) return false;
     if (bankAccount.length < 8 || bankAccount.length > 16) return false;
@@ -306,6 +329,14 @@ export default function SettlementFormClient({ token }: { token: string }) {
             const fd = new FormData();
             fd.append('file', identityFile);
             fd.append('doc_type', 'identity_doc');
+            await fetch(`/api/public/settlement/${token}`, { method: 'PUT', body: fd });
+          } catch { /* file upload failure is non-critical */ }
+        }
+        if (bankBookFile) {
+          try {
+            const fd = new FormData();
+            fd.append('file', bankBookFile);
+            fd.append('doc_type', 'bank_book_copy');
             await fetch(`/api/public/settlement/${token}`, { method: 'PUT', body: fd });
           } catch { /* file upload failure is non-critical */ }
         }
@@ -728,6 +759,56 @@ export default function SettlementFormClient({ token }: { token: string }) {
               {TAX_GUIDANCE[taxType]}
             </div>
 
+            {/* 세금계산서 전용: 우리 회사 발행 정보 안내 (사업자등록증 다운로드 + 수신 이메일) */}
+            {taxType === 'tax_invoice' && data.company_info && (() => {
+              const ci = data.company_info!;
+              const invoiceEmail = ci.tax_invoice_email || ci.email || '';
+              const bizRegUrl = ci.biz_reg_download_url || '';
+              return (
+                <div style={{ marginBottom: 16, padding: '14px 16px', background: '#F7FAFD', borderRadius: 10, border: '1px solid #D6E4F0' }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: '#1A1D21', marginBottom: 10 }}>
+                    우리 회사 발행 정보
+                  </div>
+                  {/* 사업자등록증 다운로드 */}
+                  {bizRegUrl && (
+                    <div style={{ marginBottom: 10 }}>
+                      <a
+                        href={bizRegUrl}
+                        download
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 6,
+                          padding: '8px 14px', background: '#FFFFFF', border: '1px solid #D6E4F0',
+                          borderRadius: 8, fontSize: 13, color: '#4A7DB5', fontWeight: 500,
+                          textDecoration: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                        }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 1v8M7 9L4 6M7 9l3-3M2 11h10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                        마야크루 사업자등록증 다운로드
+                      </a>
+                    </div>
+                  )}
+                  {/* 세금계산서 수신 이메일 */}
+                  {invoiceEmail && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0' }}>
+                      <div>
+                        <div style={{ fontSize: 11, color: '#9AA2AA', marginBottom: 2 }}>세금계산서 수신 이메일</div>
+                        <div style={{ fontSize: 13, color: '#1A1D21', fontWeight: 500 }}>{invoiceEmail}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyWithToast(invoiceEmail, '이메일')}
+                        style={{ background: '#FFFFFF', border: '1px solid #D6E4F0', borderRadius: 6, cursor: 'pointer', padding: '4px 10px', fontSize: 11, color: '#4A7DB5', fontFamily: 'inherit', flexShrink: 0 }}
+                      >
+                        복사
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Invoice company info — P0-2 */}
             {(taxType === 'tax_invoice' || taxType === 'tax_exempt_invoice') && data.company_info && (() => {
               const ci = data.company_info!;
@@ -735,6 +816,7 @@ export default function SettlementFormClient({ token }: { token: string }) {
               const vatPct = data.tax_rates.vat ?? 10;
               const vatAmount = taxType === 'tax_invoice' ? Math.round(data.fee * vatPct / 100) : 0;
               const totalInvoice = taxType === 'tax_invoice' ? data.fee + vatAmount : data.fee;
+              // 세금계산서일 때 이메일은 위 '우리 회사 발행 정보'에 표시하므로 제외
               const allFields = [
                 { label: '상호', value: ci.name },
                 { label: '사업자등록번호', value: ci.biz_reg },
@@ -742,7 +824,7 @@ export default function SettlementFormClient({ token }: { token: string }) {
                 { label: '주소', value: ci.address },
                 { label: '업태', value: ci.biz_type },
                 { label: '종목', value: ci.biz_item },
-                { label: '이메일', value: ci.email },
+                ...(taxType !== 'tax_invoice' ? [{ label: '이메일', value: ci.email }] : []),
               ].filter(r => r.value);
               const allText = allFields.map(f => `${f.label}: ${f.value}`).join('\n');
               return (
@@ -946,13 +1028,25 @@ export default function SettlementFormClient({ token }: { token: string }) {
                       <div style={{ fontSize: 12, color: '#9AA2AA', marginTop: 4 }}>{businessReg.length}/10자리</div>
                     )}
                   </div>
-                  {/* File upload — P0-3 */}
+                  {/* File upload — 사업자등록증 */}
                   <div>
-                    <label style={labelStyle}>사업자등록증 첨부 <span style={{ fontSize: 11, color: '#9AA2AA', fontWeight: 400 }}>(선택)</span></label>
+                    <label style={labelStyle}>
+                      사업자등록증 첨부{' '}
+                      {taxType === 'tax_invoice'
+                        ? <span style={{ fontSize: 11, color: '#D9534F', fontWeight: 400 }}>(필수)</span>
+                        : <span style={{ fontSize: 11, color: '#9AA2AA', fontWeight: 400 }}>(선택)</span>
+                      }
+                    </label>
+                    {/* 기존 파일이 있을 때 표시 */}
+                    {existingBizRegPath && !bizRegFile && (
+                      <div style={{ fontSize: 12, color: '#4A7DB5', marginBottom: 6, padding: '6px 10px', background: '#F7FAFD', borderRadius: 6, border: '1px solid #D6E4F0' }}>
+                        등록된 사업자등록증이 있습니다. 변경이 필요하면 새 파일을 선택하세요.
+                      </div>
+                    )}
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                      accept="image/jpeg,image/png,application/pdf"
                       style={{ display: 'none' }}
                       onChange={(e) => {
                         const f = e.target.files?.[0] ?? null;
@@ -976,8 +1070,10 @@ export default function SettlementFormClient({ token }: { token: string }) {
                     >
                       {bizRegFile ? (
                         <>{bizRegFile.name} <span style={{ fontSize: 11, color: '#9AA2AA' }}>({(bizRegFile.size / 1024).toFixed(0)}KB)</span></>
+                      ) : existingBizRegPath ? (
+                        <>파일 변경 (JPG, PNG, PDF)</>
                       ) : (
-                        <>📎 파일 선택 (JPG, PNG, PDF · 5MB 이하)</>
+                        <>파일 선택 (JPG, PNG, PDF)</>
                       )}
                     </button>
                     {bizRegFile && (
@@ -990,6 +1086,63 @@ export default function SettlementFormClient({ token }: { token: string }) {
                       </button>
                     )}
                   </div>
+
+                  {/* File upload — 통장 사본 (세금계산서 전용, 필수) */}
+                  {taxType === 'tax_invoice' && (
+                    <div>
+                      <label style={labelStyle}>
+                        통장 사본 첨부{' '}
+                        <span style={{ fontSize: 11, color: '#D9534F', fontWeight: 400 }}>(필수)</span>
+                      </label>
+                      {existingBankBookPath && !bankBookFile && (
+                        <div style={{ fontSize: 12, color: '#4A7DB5', marginBottom: 6, padding: '6px 10px', background: '#F7FAFD', borderRadius: 6, border: '1px solid #D6E4F0' }}>
+                          등록된 통장 사본이 있습니다. 변경이 필요하면 새 파일을 선택하세요.
+                        </div>
+                      )}
+                      <input
+                        ref={bankBookFileInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,application/pdf"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] ?? null;
+                          if (f && f.size > 5 * 1024 * 1024) {
+                            setCopiedField('5MB 이하 파일만 가능');
+                            setTimeout(() => setCopiedField(null), 2000);
+                            return;
+                          }
+                          setBankBookFile(f);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => bankBookFileInputRef.current?.click()}
+                        style={{
+                          width: '100%', height: 44, border: '1px dashed #D6E4F0', borderRadius: 10,
+                          background: bankBookFile ? '#F7FAFD' : '#FFFFFF', cursor: 'pointer',
+                          fontSize: 13, color: bankBookFile ? '#4A7DB5' : '#9AA2AA',
+                          fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                        }}
+                      >
+                        {bankBookFile ? (
+                          <>{bankBookFile.name} <span style={{ fontSize: 11, color: '#9AA2AA' }}>({(bankBookFile.size / 1024).toFixed(0)}KB)</span></>
+                        ) : existingBankBookPath ? (
+                          <>파일 변경 (JPG, PNG, PDF)</>
+                        ) : (
+                          <>파일 선택 (JPG, PNG, PDF)</>
+                        )}
+                      </button>
+                      {bankBookFile && (
+                        <button
+                          type="button"
+                          onClick={() => { setBankBookFile(null); if (bankBookFileInputRef.current) bankBookFileInputRef.current.value = ''; }}
+                          style={{ fontSize: 12, color: '#D9534F', background: 'none', border: 'none', cursor: 'pointer', marginTop: 4, padding: 0 }}
+                        >
+                          삭제
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -1123,6 +1276,10 @@ export default function SettlementFormClient({ token }: { token: string }) {
             } else {
               if (!businessName.trim()) missing.push('사업자명');
               if (!businessReg.trim() || businessReg.length !== 10) missing.push('사업자등록번호');
+            }
+            if (taxType === 'tax_invoice') {
+              if (!bizRegFile && !existingBizRegPath) missing.push('사업자등록증');
+              if (!bankBookFile && !existingBankBookPath) missing.push('통장 사본');
             }
             if (!bankName) missing.push('은행명');
             if (!bankAccount.trim() || bankAccount.length < 8 || bankAccount.length > 16) missing.push('계좌번호');

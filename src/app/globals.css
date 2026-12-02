@@ -35,6 +35,9 @@
   /* Track (for segments, sidebar) */
   --track: #F1F3F6;
 
+  /* Controls */
+  --fill-control: #F2F4F7;
+
   /* Chart */
   --chart-bar: #CFE3D8;
   --chart-bar-max: #2F9E6E;
@@ -1303,4 +1306,9 @@ body {
   .inf-campaign-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ── Sort header hover ───────────────────────────────────── */
+.sort-header:hover {
+  background: var(--fill-control);
 }
